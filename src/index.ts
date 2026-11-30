@@ -1,7 +1,19 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { canvasGet, canvasGetOne } from "./canvas.js";
+import { canvasGet, canvasGetOne, type CanvasList } from "./canvas.js";
+import { registerFileTextTool } from "./fileText.js";
+
+/** Formats a list result, adding a note when pagination stopped early. */
+function listResult(list: CanvasList<unknown>) {
+  const text = JSON.stringify(list.items, null, 2);
+  const note = list.truncated
+    ? `
+
+Note: results were truncated after ${list.items.length} items; more exist on Quercus.`
+    : "";
+  return { content: [{ type: "text" as const, text: text + note }] };
+}
 
 const server = new McpServer({
   name: "quercus",
@@ -21,7 +33,7 @@ server.registerTool(
     const courses = await canvasGet("/courses", {
       params: { enrollment_state: enrollment_state ?? "active", per_page: 100 },
     });
-    return { content: [{ type: "text", text: JSON.stringify(courses, null, 2) }] };
+    return listResult(courses);
   }
 );
 
@@ -39,7 +51,7 @@ server.registerTool(
     const assignments = await canvasGet(`/courses/${course_id}/assignments`, {
       params: { bucket, per_page: 100 },
     });
-    return { content: [{ type: "text", text: JSON.stringify(assignments, null, 2) }] };
+    return listResult(assignments);
   }
 );
 
@@ -56,7 +68,7 @@ server.registerTool(
     const enrollments = await canvasGet(`/courses/${course_id}/enrollments`, {
       params: { "user_id": "self" },
     });
-    return { content: [{ type: "text", text: JSON.stringify(enrollments, null, 2) }] };
+    return listResult(enrollments);
   }
 );
 
@@ -71,7 +83,7 @@ server.registerTool(
     const enrollments = await canvasGet("/users/self/enrollments", {
       params: { per_page: 100 },
     });
-    return { content: [{ type: "text", text: JSON.stringify(enrollments, null, 2) }] };
+    return listResult(enrollments);
   }
 );
 
@@ -89,7 +101,7 @@ server.registerTool(
     const announcements = await canvasGet("/announcements", {
       params: { context_codes, per_page: 50 },
     });
-    return { content: [{ type: "text", text: JSON.stringify(announcements, null, 2) }] };
+    return listResult(announcements);
   }
 );
 
@@ -102,7 +114,7 @@ server.registerTool(
   },
   async () => {
     const todo = await canvasGet("/users/self/todo", { params: { per_page: 100 } });
-    return { content: [{ type: "text", text: JSON.stringify(todo, null, 2) }] };
+    return listResult(todo);
   }
 );
 
@@ -115,7 +127,7 @@ server.registerTool(
   },
   async () => {
     const events = await canvasGet("/users/self/upcoming_events");
-    return { content: [{ type: "text", text: JSON.stringify(events, null, 2) }] };
+    return listResult(events);
   }
 );
 
@@ -136,7 +148,7 @@ server.registerTool(
     const events = await canvasGet("/calendar_events", {
       params: { context_codes, start_date, end_date, type: type ?? "assignment", per_page: 100 },
     });
-    return { content: [{ type: "text", text: JSON.stringify(events, null, 2) }] };
+    return listResult(events);
   }
 );
 
@@ -151,7 +163,7 @@ server.registerTool(
   },
   async ({ course_id }) => {
     const files = await canvasGet(`/courses/${course_id}/files`, { params: { per_page: 100 } });
-    return { content: [{ type: "text", text: JSON.stringify(files, null, 2) }] };
+    return listResult(files);
   }
 );
 
@@ -183,9 +195,11 @@ server.registerTool(
     const modules = await canvasGet(`/courses/${course_id}/modules`, {
       params: { include: ["items"], per_page: 100 },
     });
-    return { content: [{ type: "text", text: JSON.stringify(modules, null, 2) }] };
+    return listResult(modules);
   }
 );
+
+registerFileTextTool(server);
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

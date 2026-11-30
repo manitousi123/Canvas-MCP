@@ -1,12 +1,13 @@
 {
   "name": "quercus-mcp",
-  "version": "1.0.0",
-  "description": "MCP server connecting Claude to University of Toronto's Quercus (Canvas LMS)",
+  "version": "1.1.0",
+  "description": "MCP server connecting Claude to University of Toronto's Quercus (Canvas LMS), with course-file text extraction",
   "type": "module",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "test": "npm run build && node test/make-fixtures.mjs . test/.fixtures && node test/e2e.mjs . test/.fixtures"
   },
   "keywords": [
     "mcp",
@@ -23,14 +24,21 @@
     "url": "https://github.com/lance-lii/quercus-mcp.git"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=24"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
+    "fast-xml-parser": "5.12.0",
+    "jszip": "3.10.2",
+    "mammoth": "1.13.0",
+    "unpdf": "2.2.1",
     "zod": "^3.24.1"
   },
   "devDependencies": {
     "@types/node": "^22.10.5",
     "typescript": "^5.7.2"
-  }
+  },
+  "contributors": [
+    "Mani"
+  ]
 }

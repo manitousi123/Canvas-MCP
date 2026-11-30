@@ -1,5 +1,7 @@
 # quercus-mcp
 
+> **Fork of [lance-lii/quercus-mcp](https://github.com/lance-lii/quercus-mcp).** This fork adds course-file text extraction so Claude can read lecture slides and notes, as the first step toward turning course content into Anki flashcards. See [What this fork adds](#what-this-fork-adds).
+
 An [MCP](https://modelcontextprotocol.io) server that lets Claude read your University of Toronto **Quercus** courses: assignments, due dates, grades, announcements, files, and modules.
 
 Quercus runs on Canvas LMS, so it also works with **any school that uses Canvas**.
@@ -10,6 +12,7 @@ Ask Claude things like:
 - "Summarize the latest announcements in MAT188."
 - "What's my current grade in CIV100?"
 - "Find the lecture slides for week 3 in my calculus course."
+- "Read the week 3 slides and summarize the key definitions."
 
 ## How it works
 
@@ -19,7 +22,7 @@ Every tool is **read-only**. The server can't submit work, post, or change anyth
 
 ## Setup
 
-**Requirements:** Node.js 18 or newer, and Claude Code or Claude Desktop.
+**Requirements:** Node.js 24 or newer (the PDF reader needs it), and Claude Code or Claude Desktop.
 
 ### 1. Get a Quercus access token
 
@@ -32,7 +35,7 @@ Treat this token like a password. Anyone who has it can read your Quercus accoun
 ### 2. Install and build
 
 ```bash
-git clone https://github.com/lance-lii/quercus-mcp.git
+git clone <this fork's URL> quercus-mcp
 cd quercus-mcp
 npm install
 npm run build
@@ -87,21 +90,47 @@ Set `QUERCUS_BASE_URL` to your school's Canvas API, for example `https://yoursch
 | `list_files` | Files in a course |
 | `get_file_download_url` | Metadata and an authenticated download link for a file |
 | `get_course_modules` | A course's modules and their items |
+| `get_file_text` | Text of a course file (PDF, PPTX, DOCX, HTML, plain text), split into numbered pages or slides *(added in this fork)* |
+
+## What this fork adds
+
+- **`get_file_text` tool.** Downloads a course file and returns its text:
+  - **PDF:** text per page.
+  - **PPTX:** text per slide, in presentation order, with bullet indentation, SmartArt text and speaker notes.
+  - **DOCX, HTML, plain text:** text split into parts of about 8,000 characters.
+  - Use `pages` (for example `"1-20"` or `"3,5-7"`) and `max_chars` (default 60,000) to read long files in pieces. The output says which range to ask for next.
+  - Pages or slides with almost no text (scanned pages, image-only slides) are listed as low-text. OCR is not done yet.
+  - Older `.ppt` and `.doc` files are not supported. Re-save them as `.pptx` or `.docx`.
+  - If a course hides its Files tab, `list_files` fails. Find file IDs with `get_course_modules` instead (items of type `File`; use `content_id`).
+- **Safer downloads.** The token is only sent to your Quercus host. When Quercus redirects a download to its file storage host, the token is not sent there. Files over 50 MB are refused (change with `QUERCUS_MAX_FILE_MB`).
+- **Rate-limit retry.** Requests that Canvas throttles (`403 Rate Limit Exceeded` or `429`), server errors (5xx) and network errors are retried up to 4 times with backoff. `Retry-After` is honoured.
+- **Pagination.** List tools now read up to 10 pages (was 3) and say when results were cut off.
+- **Tests.** `npm test` runs the tools against a mock Quercus server and generated PDF, PPTX and DOCX files.
+
+Planned: a local cache for extracted file text, and a `make_cards` tool that turns course text into Anki cloze cards.
 
 ## Security notes
 
 - Keep your token out of git. `.env` is already in `.gitignore`. Copy `.env.example` to `.env` if you'd rather keep your token in a file.
 - If a token leaks, delete it under **Approved Integrations** in Quercus and create a new one.
 - Check your school's policies on third-party tools before using this.
+- This is a personal, local tool. Do not run it as a hosted service for other students: Canvas requires OAuth, not personal tokens, for multi-user apps.
+- Set an expiry date when you create your token.
 
 ## Development
 
 ```bash
 npm run build   # compile TypeScript to dist/
 npm start       # run the server over stdio
+npm test        # build, then run the end-to-end tests against a mock server
 ```
 
-Source is in `src/`: `canvas.ts` handles the API client and pagination, and `index.ts` defines the tools.
+Source is in `src/`:
+
+- `canvas.ts`: API client, pagination, retry and file download.
+- `index.ts`: the original tools.
+- `fileText.ts`: the `get_file_text` tool.
+- `extract.ts`: text extraction for each file type.
 
 ## Disclaimer
 
@@ -109,4 +138,4 @@ This is an independent student project. It isn't affiliated with or endorsed by 
 
 ## License
 
-[MIT](LICENSE) © 2026 Lance Li
+[MIT](LICENSE). Original work © 2026 Lance Li. Additions in this fork © 2026 Mani.
