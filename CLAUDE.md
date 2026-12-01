@@ -51,14 +51,18 @@ This is a **local, personal-use tool** using a personal access token.
 - **Requires Node 24** because unpdf 2.x does. The README says so.
 - Dependencies are pinned to exact versions that were at least two weeks old when added. Keep that rule when
   adding or upgrading packages.
-- Work happens on feature branches; `master` holds the unmodified upstream import.
-- Remote: `origin` = https://github.com/manitousi123/Canvas-MCP (created 2026-12-01; `master` and
-  `feat/get-file-text` pushed). It is a new repo, not a GitHub fork, because local history starts from a copy
-  of upstream rather than upstream's own commits. Commit author email is visible if the repo is public.
+- `master` holds all finished work: `feat/get-file-text` was merged by PR #1 on 2026-12-01 (merge commit
+  `69d5275`). Start new work on a feature branch and merge it by pull request. The unmodified upstream import
+  is commit `091f944`, so `git diff 091f944 master` shows everything this fork adds.
+- Remote: `origin` = https://github.com/manitousi123/Canvas-MCP (created 2026-12-01). It is a new repo, not a
+  GitHub fork, because local history starts from a copy of upstream rather than upstream's own commits.
+  Commit author email is visible if the repo is public.
 
 ## Done
 
-Commit `8484b61` on `feat/get-file-text` (not merged or pushed):
+All of the following is merged into `master` (PR #1, 2026-12-01).
+
+Commit `8484b61`:
 
 - **`get_file_text`**: downloads a course file and returns its text.
   - PDF: per page. PPTX: per slide in presentation order, with bullet indentation, SmartArt text and speaker
@@ -163,7 +167,8 @@ checked live):
    explains the cache correctly with the new `Source:` line. Also check announcements and upcoming events read
    well; the upcoming-events shape for assignments was written from the Canvas docs, not real data.
 2. **`make_cards`** (original plan step 4): generate Anki cloze cards from extracted text and export a `.txt`
-   for Anki import. **Waiting on Mani's Anki flashcards skill** so the format and export match it.
+   for Anki import. **Set aside on 2026-12-01 for another session.** Start it when Mani shares the Anki
+   flashcards skill, so the card format and export match it.
 3. **OCR for scanned slides** (deferred until a scanned deck shows up). Preferred: render low-text pages to
    images (e.g. `@napi-rs/canvas`) and return them as image content for Claude to read. Alternative:
    `tesseract.js` locally (offline, plain text, weaker on math and diagrams).
