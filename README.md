@@ -1,5 +1,7 @@
 # quercus-mcp
 
+> **Fork of [lance-lii/quercus-mcp](https://github.com/lance-lii/quercus-mcp).** This fork lets Claude read your course files and Quercus Pages (lecture slides, notes, tutorial sheets), see your own assignment scores, and use far less context, with a local cache for file text. The goal is turning course content into Anki flashcards. See [What this fork adds](#what-this-fork-adds).
+
 An [MCP](https://modelcontextprotocol.io) server that lets Claude read your University of Toronto **Quercus** courses: assignments, due dates, grades, announcements, files, and modules.
 
 Quercus runs on Canvas LMS, so it also works with **any school that uses Canvas**.
@@ -10,6 +12,7 @@ Ask Claude things like:
 - "Summarize the latest announcements in MAT188."
 - "What's my current grade in CIV100?"
 - "Find the lecture slides for week 3 in my calculus course."
+- "Read the week 3 slides and summarize the key definitions."
 
 ## How it works
 
@@ -19,7 +22,7 @@ Every tool is **read-only**. The server can't submit work, post, or change anyth
 
 ## Setup
 
-**Requirements:** Node.js 18 or newer, and Claude Code or Claude Desktop.
+**Requirements:** Node.js 24 or newer (the PDF reader needs it), and Claude Code or Claude Desktop.
 
 ### 1. Get a Quercus access token
 
@@ -32,8 +35,8 @@ Treat this token like a password. Anyone who has it can read your Quercus accoun
 ### 2. Install and build
 
 ```bash
-git clone https://github.com/lance-lii/quercus-mcp.git
-cd quercus-mcp
+git clone https://github.com/manitousi123/Canvas-MCP.git
+cd Canvas-MCP
 npm install
 npm run build
 ```
@@ -46,7 +49,7 @@ npm run build
 claude mcp add quercus -s user \
   -e QUERCUS_API_TOKEN=<your token> \
   -e QUERCUS_BASE_URL=https://q.utoronto.ca/api/v1 \
-  -- node /absolute/path/to/quercus-mcp/dist/index.js
+  -- node /absolute/path/to/Canvas-MCP/dist/index.js
 ```
 
 Start a new Claude Code session afterwards so it picks up the new tools. Check the connection with `claude mcp get quercus`.
@@ -58,7 +61,7 @@ Start a new Claude Code session afterwards so it picks up the new tools. Check t
   "mcpServers": {
     "quercus": {
       "command": "node",
-      "args": ["/absolute/path/to/quercus-mcp/dist/index.js"],
+      "args": ["/absolute/path/to/Canvas-MCP/dist/index.js"],
       "env": {
         "QUERCUS_API_TOKEN": "<your token>",
         "QUERCUS_BASE_URL": "https://q.utoronto.ca/api/v1"
@@ -77,31 +80,75 @@ Set `QUERCUS_BASE_URL` to your school's Canvas API, for example `https://yoursch
 | Tool | What it does |
 |---|---|
 | `list_courses` | Your active, completed, or all enrolled courses |
-| `list_assignments` | Assignments for a course, optionally filtered (upcoming, overdue, ungraded, and more) |
-| `get_course_grades` | Your grade and enrollment info for one course |
-| `list_all_grades` | Your grades across all courses |
-| `list_announcements` | Announcements for one or more courses |
+| `list_assignments` | Assignments for a course, optionally filtered (upcoming, overdue, ungraded, and more), with your own submission status |
+| `get_course_grades` | Your course total for one course, or a note that the instructor hides it |
+| `list_all_grades` | Your course totals across all courses, where shown |
+| `get_my_scores` | Your score and status for every assignment in a course, with totals *(added in this fork)* |
+| `list_announcements` | Announcements for one or more courses (last 14 days unless you give a start date) |
 | `list_todo` | Your Quercus to-do list |
 | `list_upcoming_events` | Upcoming events and due dates |
 | `list_calendar_events` | Calendar events or assignments in a date range |
 | `list_files` | Files in a course |
 | `get_file_download_url` | Metadata and an authenticated download link for a file |
-| `get_course_modules` | A course's modules and their items |
+| `get_course_modules` | A course's modules and their items, each with the ID needed to read it |
+| `get_file_text` | Text of a course file (PDF, PPTX, DOCX, HTML, plain text), split into numbered pages or slides *(added in this fork)* |
+| `get_page_text` | Text of a course Page (tutorial sheets, lecture-notes pages), with maths as LaTeX and a list of the files it links to *(added in this fork)* |
+
+## What this fork adds
+
+- **`get_file_text` tool.** Downloads a course file and returns its text:
+  - **PDF:** text per page.
+  - **PPTX:** text per slide, in presentation order, with bullet indentation, SmartArt text and speaker notes.
+  - **DOCX, HTML, plain text:** text split into parts of about 8,000 characters.
+  - Use `pages` (for example `"1-20"` or `"3,5-7"`) and `max_chars` (default 60,000) to read long files in pieces. The output says which range to ask for next.
+  - Pages or slides with almost no text (scanned pages, image-only slides) are listed as low-text. OCR is not done yet.
+  - Older `.ppt` and `.doc` files are not supported. Re-save them as `.pptx` or `.docx`.
+  - If a course hides its Files tab, `list_files` fails. Find file IDs with `get_course_modules` instead (items of type `File`; use `content_id`), or from the linked files that `get_page_text` lists.
+- **`get_page_text` tool.** Many courses put tutorial sheets and lecture notes on Quercus Pages rather than in Files. This tool reads a Page by its `page_url` (from `get_course_modules`, or `front_page` for the course home page) and returns:
+  - the text, with headings, lists and table rows kept readable;
+  - maths from the Quercus equation editor as LaTeX (`$...$`);
+  - the files it links to, with their file IDs for `get_file_text`;
+  - the other course pages it links to, and any outside links.
+- **Clearer errors for hidden Files tabs.** When `list_files` gets a 403, it explains that the Files tab is hidden and how to reach the files anyway, so Claude doesn't fall back to a browser that needs your sign-in.
+- **`get_my_scores` tool.** Many instructors hide the course total, so Quercus gives no overall grade. This tool still shows your posted score for each assignment, with a status (graded, submitted, missing, excused, or no score visible yet), totals per assignment group, and a weighted total when the course uses Canvas group weights. If it doesn't, the tool says the weighting is probably in the course outline.
+- **Grade tools that are harder to misread.** `list_assignments` now shows your own status and score for each assignment and drops course-wide fields (such as whether *any* student has submitted) that were easy to mistake for yours. `get_course_grades` and `list_all_grades` say when a course hides its total.
+- **Smaller tool output.** Every tool returns only the fields worth reading, one item per line, instead of Quercus's raw JSON (IDs, feature flags, signed tokens). This leaves Claude much more room for the course material itself. Module items name the ID their reader needs (`file_id`, `page_url`, `assignment_id`, `external_url`), and `list_announcements` accepts `start_date` and `end_date` to go past Quercus's default of 14 days.
+- **Local cache for file text.** The text extracted from each file is saved on your computer and reused until the file changes on Quercus (its modified date or size). Opening the same slides again is instant and doesn't download them again. The file's details are always checked live first, so you never get outdated text, and a file that has since been locked is not served. Due dates, announcements and grades are never cached.
+  - Stored in `~/.cache/quercus-mcp/` (on Windows, `C:Users<you>.cachequercus-mcp`). Set `QUERCUS_CACHE_DIR` to move it, or `QUERCUS_CACHE=off` to turn it off. Delete the folder to clear it.
+- **Safer downloads.** The token is only sent to your Quercus host. When Quercus redirects a download to its file storage host, the token is not sent there. Files over 50 MB are refused (change with `QUERCUS_MAX_FILE_MB`).
+- **Rate-limit retry.** Requests that Canvas throttles (`403 Rate Limit Exceeded` or `429`), server errors (5xx) and network errors are retried up to 4 times with backoff. `Retry-After` is honoured.
+- **Pagination.** List tools now read up to 10 pages (was 3) and say when results were cut off.
+- **Tests.** `npm test` runs the tools against a mock Quercus server and generated PDF, PPTX and DOCX files, plus a sample course Page.
+
+Planned: a `make_cards` tool that turns course text into Anki cloze cards.
 
 ## Security notes
 
 - Keep your token out of git. `.env` is already in `.gitignore`. Copy `.env.example` to `.env` if you'd rather keep your token in a file.
 - If a token leaks, delete it under **Approved Integrations** in Quercus and create a new one.
 - Check your school's policies on third-party tools before using this.
+- This is a personal, local tool. Do not run it as a hosted service for other students: Canvas requires OAuth, not personal tokens, for multi-user apps.
+- Set an expiry date when you create your token.
+- The cache folder holds text from your course files. It stays on your computer, but treat it like the files themselves.
 
 ## Development
 
 ```bash
 npm run build   # compile TypeScript to dist/
 npm start       # run the server over stdio
+npm test        # build, then run the end-to-end tests against a mock server
 ```
 
-Source is in `src/`: `canvas.ts` handles the API client and pagination, and `index.ts` defines the tools.
+Source is in `src/`:
+
+- `canvas.ts`: API client, pagination, retry and file download.
+- `index.ts`: the other original tools.
+- `fileText.ts`: the `get_file_text` tool.
+- `pageText.ts`: the `get_page_text` tool.
+- `grades.ts`: `get_my_scores` and the grade and assignment tools.
+- `compact.ts`: the compact views of Quercus objects that the tools return.
+- `cache.ts`: the local cache for extracted file text.
+- `extract.ts`: text extraction for each file type.
 
 ## Disclaimer
 
@@ -109,4 +156,4 @@ This is an independent student project. It isn't affiliated with or endorsed by 
 
 ## License
 
-[MIT](LICENSE) © 2026 Lance Li
+[MIT](LICENSE). Original work © 2026 Lance Li. Additions in this fork © 2026 Mani.

@@ -1,77 +1,41 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { canvasGet, canvasGetOne } from "./canvas.js";
+import { CanvasApiError, canvasGet, canvasGetOne } from "./canvas.js";
+import {
+  compactAnnouncement,
+  compactCourse,
+  compactEvent,
+  compactFile,
+  compactModule,
+  compactTodo,
+  jsonList,
+  prune,
+  textResult,
+} from "./compact.js";
+import { registerFileTextTool } from "./fileText.js";
+import { registerPageTextTool } from "./pageText.js";
+import { registerGradeTools } from "./grades.js";
 
 const server = new McpServer({
   name: "quercus",
-  version: "1.0.0",
+  version: "1.4.0",
 });
 
 server.registerTool(
   "list_courses",
   {
     title: "List courses",
-    description: "List the user's Quercus courses.",
+    description: "List the user's Quercus courses (id, name, code, term).",
     inputSchema: {
       enrollment_state: z.enum(["active", "completed", "invited_or_pending", "all"]).optional(),
     },
   },
   async ({ enrollment_state }) => {
-    const courses = await canvasGet("/courses", {
-      params: { enrollment_state: enrollment_state ?? "active", per_page: 100 },
+    const courses = await canvasGet<Record<string, unknown>>("/courses", {
+      params: { enrollment_state: enrollment_state ?? "active", include: ["term"], per_page: 100 },
     });
-    return { content: [{ type: "text", text: JSON.stringify(courses, null, 2) }] };
-  }
-);
-
-server.registerTool(
-  "list_assignments",
-  {
-    title: "List assignments for a course",
-    description: "List assignments for a given Quercus course, optionally filtered by bucket.",
-    inputSchema: {
-      course_id: z.string(),
-      bucket: z.enum(["past", "overdue", "undated", "ungraded", "unsubmitted", "upcoming", "future"]).optional(),
-    },
-  },
-  async ({ course_id, bucket }) => {
-    const assignments = await canvasGet(`/courses/${course_id}/assignments`, {
-      params: { bucket, per_page: 100 },
-    });
-    return { content: [{ type: "text", text: JSON.stringify(assignments, null, 2) }] };
-  }
-);
-
-server.registerTool(
-  "get_course_grades",
-  {
-    title: "Get grades for a course",
-    description: "Get the current user's grades/enrollment info for a specific course.",
-    inputSchema: {
-      course_id: z.string(),
-    },
-  },
-  async ({ course_id }) => {
-    const enrollments = await canvasGet(`/courses/${course_id}/enrollments`, {
-      params: { "user_id": "self" },
-    });
-    return { content: [{ type: "text", text: JSON.stringify(enrollments, null, 2) }] };
-  }
-);
-
-server.registerTool(
-  "list_all_grades",
-  {
-    title: "List grades across all courses",
-    description: "List the current user's enrollments and grades across all active courses.",
-    inputSchema: {},
-  },
-  async () => {
-    const enrollments = await canvasGet("/users/self/enrollments", {
-      params: { per_page: 100 },
-    });
-    return { content: [{ type: "text", text: JSON.stringify(enrollments, null, 2) }] };
+    return textResult(jsonList(courses.items.map(compactCourse), courses.truncated));
   }
 );
 
@@ -79,17 +43,21 @@ server.registerTool(
   "list_announcements",
   {
     title: "List announcements",
-    description: "List announcements for one or more courses (context_codes like 'course_12345').",
+    description:
+      "List announcements for one or more courses, newest first, with their text. By default Quercus returns " +
+      "only the last 14 days; pass start_date for older ones.",
     inputSchema: {
       course_ids: z.array(z.string()).min(1),
+      start_date: z.string().optional().describe("ISO date, e.g. 2026-09-01. Default: 14 days ago."),
+      end_date: z.string().optional().describe("ISO date. Default: today."),
     },
   },
-  async ({ course_ids }) => {
+  async ({ course_ids, start_date, end_date }) => {
     const context_codes = course_ids.map((id) => `course_${id}`);
-    const announcements = await canvasGet("/announcements", {
-      params: { context_codes, per_page: 50 },
+    const announcements = await canvasGet<Record<string, unknown>>("/announcements", {
+      params: { context_codes, start_date, end_date, per_page: 50 },
     });
-    return { content: [{ type: "text", text: JSON.stringify(announcements, null, 2) }] };
+    return textResult(jsonList(announcements.items.map(compactAnnouncement), announcements.truncated));
   }
 );
 
@@ -97,12 +65,12 @@ server.registerTool(
   "list_todo",
   {
     title: "List to-do items",
-    description: "List the current user's Quercus to-do items (ungraded submissions, upcoming quizzes, etc.).",
+    description: "List the current user's Quercus to-do items (assignments and quizzes to submit).",
     inputSchema: {},
   },
   async () => {
-    const todo = await canvasGet("/users/self/todo", { params: { per_page: 100 } });
-    return { content: [{ type: "text", text: JSON.stringify(todo, null, 2) }] };
+    const todo = await canvasGet<Record<string, unknown>>("/users/self/todo", { params: { per_page: 100 } });
+    return textResult(jsonList(todo.items.map(compactTodo), todo.truncated));
   }
 );
 
@@ -114,8 +82,8 @@ server.registerTool(
     inputSchema: {},
   },
   async () => {
-    const events = await canvasGet("/users/self/upcoming_events");
-    return { content: [{ type: "text", text: JSON.stringify(events, null, 2) }] };
+    const events = await canvasGet<Record<string, unknown>>("/users/self/upcoming_events");
+    return textResult(jsonList(events.items.map(compactEvent), events.truncated));
   }
 );
 
@@ -123,7 +91,7 @@ server.registerTool(
   "list_calendar_events",
   {
     title: "List calendar events",
-    description: "List calendar events/assignments in a date range across given course context codes.",
+    description: "List calendar events or assignment due dates in a date range for the given courses.",
     inputSchema: {
       course_ids: z.array(z.string()).min(1),
       start_date: z.string().describe("ISO date, e.g. 2026-09-01"),
@@ -133,10 +101,10 @@ server.registerTool(
   },
   async ({ course_ids, start_date, end_date, type }) => {
     const context_codes = course_ids.map((id) => `course_${id}`);
-    const events = await canvasGet("/calendar_events", {
+    const events = await canvasGet<Record<string, unknown>>("/calendar_events", {
       params: { context_codes, start_date, end_date, type: type ?? "assignment", per_page: 100 },
     });
-    return { content: [{ type: "text", text: JSON.stringify(events, null, 2) }] };
+    return textResult(jsonList(events.items.map(compactEvent), events.truncated));
   }
 );
 
@@ -144,14 +112,31 @@ server.registerTool(
   "list_files",
   {
     title: "List course files",
-    description: "List files available in a Quercus course.",
+    description:
+      "List files in a Quercus course (id, name, type, size, modified date); read one with get_file_text. " +
+      "Many courses hide their Files tab, which makes this fail; then find files through get_course_modules " +
+      "or get_page_text instead.",
     inputSchema: {
       course_id: z.string(),
     },
   },
   async ({ course_id }) => {
-    const files = await canvasGet(`/courses/${course_id}/files`, { params: { per_page: 100 } });
-    return { content: [{ type: "text", text: JSON.stringify(files, null, 2) }] };
+    try {
+      const files = await canvasGet<Record<string, unknown>>(`/courses/${encodeURIComponent(course_id)}/files`, {
+        params: { per_page: 100 },
+      });
+      return textResult(jsonList(files.items.map(compactFile), files.truncated));
+    } catch (err) {
+      if (err instanceof CanvasApiError && (err.status === 401 || err.status === 403)) {
+        throw new Error(
+          `This course hides its Files tab from students, so its files can't be listed (Quercus returned ${err.status}). ` +
+            "Its files are usually still readable: call get_course_modules, then read File items with " +
+            "get_file_text (file_id) and Page items with get_page_text (page_url), which also lists the files " +
+            "each page links to. Don't open Quercus in a browser; it needs the user's sign-in."
+        );
+      }
+      throw err;
+    }
   }
 );
 
@@ -159,14 +144,26 @@ server.registerTool(
   "get_file_download_url",
   {
     title: "Get a file's download URL",
-    description: "Resolve a Quercus file ID to its metadata and authenticated download URL.",
+    description:
+      "Resolve a Quercus file ID to its metadata and a temporary download URL. To read a file's contents, " +
+      "use get_file_text instead.",
     inputSchema: {
       file_id: z.string(),
     },
   },
   async ({ file_id }) => {
-    const file = await canvasGetOne(`/files/${file_id}`);
-    return { content: [{ type: "text", text: JSON.stringify(file, null, 2) }] };
+    const f = await canvasGetOne<Record<string, unknown>>(`/files/${encodeURIComponent(file_id)}`);
+    const view = {
+      id: f.id,
+      name: f.display_name,
+      content_type: f["content-type"],
+      size: f.size,
+      modified_at: f.modified_at,
+      url: f.url,
+      locked_for_user: f.locked_for_user || undefined,
+      lock_explanation: f.lock_explanation,
+    };
+    return textResult(JSON.stringify(prune(view), null, 2));
   }
 );
 
@@ -174,18 +171,39 @@ server.registerTool(
   "get_course_modules",
   {
     title: "List course modules",
-    description: "List the modules (and items) for a Quercus course.",
+    description:
+      "List the modules and their items for a Quercus course. This is the main way to find course content. " +
+      "Each item carries the ID its reader needs: file_id → get_file_text, page_url → get_page_text, " +
+      "assignment_id → the assignment, external_url → a site outside Quercus. Pages such as tutorial sheets or " +
+      "lecture notes often link to further files.",
     inputSchema: {
       course_id: z.string(),
     },
   },
   async ({ course_id }) => {
-    const modules = await canvasGet(`/courses/${course_id}/modules`, {
+    const id = encodeURIComponent(course_id);
+    const modules = await canvasGet<Record<string, any>>(`/courses/${id}/modules`, {
       params: { include: ["items"], per_page: 100 },
     });
-    return { content: [{ type: "text", text: JSON.stringify(modules, null, 2) }] };
+    // Canvas leaves out `items` when a course has too many; fetch those modules' items separately.
+    const views = await Promise.all(
+      modules.items.map(async (m) => {
+        let items = m.items as Record<string, unknown>[] | undefined;
+        if (!items && m.items_count > 0) {
+          items = (await canvasGet<Record<string, unknown>>(`/courses/${id}/modules/${m.id}/items`, {
+            params: { per_page: 100 },
+          })).items;
+        }
+        return compactModule(m, items);
+      })
+    );
+    return textResult(jsonList(views, modules.truncated));
   }
 );
+
+registerFileTextTool(server);
+registerPageTextTool(server);
+registerGradeTools(server);
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
