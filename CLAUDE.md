@@ -52,6 +52,9 @@ This is a **local, personal-use tool** using a personal access token.
 - Dependencies are pinned to exact versions that were at least two weeks old when added. Keep that rule when
   adding or upgrading packages.
 - Work happens on feature branches; `master` holds the unmodified upstream import.
+- Remote: `origin` = https://github.com/manitousi123/Canvas-MCP (created 2026-12-01; `master` and
+  `feat/get-file-text` pushed). It is a new repo, not a GitHub fork, because local history starts from a copy
+  of upstream rather than upstream's own commits. Commit author email is visible if the repo is public.
 
 ## Done
 
@@ -170,7 +173,6 @@ checked live):
 - `npm audit` flags advisories in `@modelcontextprotocol/sdk` and its HTTP dependencies. They are inherited
   from upstream and affect HTTP transports, which this stdio-only server does not use; `npm audit fix` can
   clear them.
-- Package `repository` URL still points to upstream; change it once the fork has its own remote.
 - If some Canvas `url` for a file is not on the Quercus host, `downloadFile` refuses it. Revisit only if that
   happens in practice.
 - Still worth watching: a course whose Pages tab is hidden, and content in other item types (Assignments,

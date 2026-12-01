@@ -21,7 +21,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/lance-lii/quercus-mcp.git"
+    "url": "https://github.com/manitousi123/Canvas-MCP.git"
   },
   "engines": {
     "node": ">=24"
@@ -40,5 +40,9 @@
   },
   "contributors": [
     "Mani"
-  ]
+  ],
+  "homepage": "https://github.com/manitousi123/Canvas-MCP#readme",
+  "bugs": {
+    "url": "https://github.com/manitousi123/Canvas-MCP/issues"
+  }
 }

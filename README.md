@@ -1,6 +1,6 @@
 # quercus-mcp
 
-> **Fork of [lance-lii/quercus-mcp](https://github.com/lance-lii/quercus-mcp).** This fork adds course-file text extraction so Claude can read lecture slides and notes, as the first step toward turning course content into Anki flashcards. See [What this fork adds](#what-this-fork-adds).
+> **Fork of [lance-lii/quercus-mcp](https://github.com/lance-lii/quercus-mcp).** This fork lets Claude read your course files and Quercus Pages (lecture slides, notes, tutorial sheets), see your own assignment scores, and use far less context, with a local cache for file text. The goal is turning course content into Anki flashcards. See [What this fork adds](#what-this-fork-adds).
 
 An [MCP](https://modelcontextprotocol.io) server that lets Claude read your University of Toronto **Quercus** courses: assignments, due dates, grades, announcements, files, and modules.
 
@@ -35,8 +35,8 @@ Treat this token like a password. Anyone who has it can read your Quercus accoun
 ### 2. Install and build
 
 ```bash
-git clone <this fork's URL> quercus-mcp
-cd quercus-mcp
+git clone https://github.com/manitousi123/Canvas-MCP.git
+cd Canvas-MCP
 npm install
 npm run build
 ```
@@ -49,7 +49,7 @@ npm run build
 claude mcp add quercus -s user \
   -e QUERCUS_API_TOKEN=<your token> \
   -e QUERCUS_BASE_URL=https://q.utoronto.ca/api/v1 \
-  -- node /absolute/path/to/quercus-mcp/dist/index.js
+  -- node /absolute/path/to/Canvas-MCP/dist/index.js
 ```
 
 Start a new Claude Code session afterwards so it picks up the new tools. Check the connection with `claude mcp get quercus`.
@@ -61,7 +61,7 @@ Start a new Claude Code session afterwards so it picks up the new tools. Check t
   "mcpServers": {
     "quercus": {
       "command": "node",
-      "args": ["/absolute/path/to/quercus-mcp/dist/index.js"],
+      "args": ["/absolute/path/to/Canvas-MCP/dist/index.js"],
       "env": {
         "QUERCUS_API_TOKEN": "<your token>",
         "QUERCUS_BASE_URL": "https://q.utoronto.ca/api/v1"
