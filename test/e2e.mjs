@@ -11,7 +11,39 @@ const { Client } = await sdk("client/index.js");
 const { StdioClientTransport } = await sdk("client/stdio.js");
 
 const TOKEN = "test-token-123";
-const log = { apiAuth: [], storageAuth: [], rateLimited: 0 };
+const log = { apiAuth: [], storageAuth: [], rateLimited: 0, assignmentIncludes: [] };
+
+// Course 9: like MAT244 (totals hidden, one group, no weights). Course 8: weighted groups with a drop rule.
+const sub = (o) => ({ score: null, grade: null, submitted_at: null, late: false, missing: false, excused: false, ...o });
+const gradeData = {
+  "/api/v1/courses/9": { id: 9, name: "MAT244 test", hide_final_grades: true, apply_assignment_group_weights: false },
+  "/api/v1/courses/9/assignment_groups": [{ id: 1, name: "Assignments", group_weight: 0 }],
+  "/api/v1/courses/9/assignments": [
+    { id: 11, name: "TT1", points_possible: 42, assignment_group_id: 1, grading_type: "points", secure_params: "JWT.SECRET.X",
+      has_submitted_submissions: true, graded_submissions_exist: true, description: "<p>Term test <strong>one</strong></p>",
+      submission: sub({ score: 38, grade: "38", posted_at: "2026-10-25T00:00:00Z" }) },
+    { id: 12, name: "Week 1 Tutorial", points_possible: 2, assignment_group_id: 1, submission: sub({ excused: true }) },
+    { id: 13, name: "Week 2 Tutorial", points_possible: 2, assignment_group_id: 1, due_at: "2026-09-20T03:59:00Z", submission: sub({ missing: true }) },
+    { id: 14, name: "Week 3 Tutorial", points_possible: 2, assignment_group_id: 1, submission: sub({ submitted_at: "2026-09-27T15:00:00Z", late: true }) },
+    { id: 15, name: "TT2", points_possible: 42, assignment_group_id: 1, has_submitted_submissions: true, submission: sub({}) },
+    { id: 16, name: "Bonus | quiz", points_possible: 2, assignment_group_id: 1, omit_from_final_grade: true, submission: sub({ score: 1.5, late: true }) },
+  ],
+  "/api/v1/courses/9/enrollments": [{ course_id: 9, type: "StudentEnrollment", enrollment_state: "active", grades: { html_url: "https://q/grades/1" } }],
+  "/api/v1/courses/8": { id: 8, name: "Weighted test", hide_final_grades: false, apply_assignment_group_weights: true },
+  "/api/v1/courses/8/assignment_groups": [
+    { id: 21, name: "Tests", group_weight: 60, rules: { drop_lowest: 1 } },
+    { id: 22, name: "Labs", group_weight: 40, rules: {} },
+  ],
+  "/api/v1/courses/8/assignments": [
+    { id: 31, name: "Test 1", points_possible: 100, assignment_group_id: 21, submission: sub({ score: 80 }) },
+    { id: 32, name: "Lab 1", points_possible: 10, assignment_group_id: 22, submission: sub({ score: 9 }) },
+    { id: 33, name: "Lab 2", points_possible: 10, assignment_group_id: 22, submission: sub({}) },
+  ],
+  "/api/v1/users/self/enrollments": [
+    { course_id: 9, type: "StudentEnrollment", grades: { html_url: "https://q/grades/1" } },
+    { course_id: 8, type: "StudentEnrollment", grades: { html_url: "https://q/grades/2", current_score: 84, final_score: 70.6, current_grade: null } },
+  ],
+};
 
 const listen = (handler) =>
   new Promise((resolve) => {
@@ -98,6 +130,15 @@ quercus = await listen((req, res) => {
     res.writeHead(200, { "Content-Type": "application/json" });
     return res.end(JSON.stringify({ title: "Home", url: "home", body: "<p>Welcome to MAT244</p>" }));
   }
+  const json = (body) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  const grades = gradeData[url.pathname];
+  if (grades) {
+    if (url.pathname.endsWith("/assignments")) log.assignmentIncludes.push(url.searchParams.getAll("include[]"));
+    return json(grades);
+  }
   if (url.pathname === "/api/v1/courses/9/pages/locked-page") {
     res.writeHead(200, { "Content-Type": "application/json" });
     return res.end(JSON.stringify({ title: "Secret", url: "locked-page", body: null, locked_for_user: true, lock_explanation: "Unlocks on Dec 1." }));
@@ -125,8 +166,8 @@ const call = async (name, args) => {
 
 const tools = (await client.listTools()).tools.map((t) => t.name);
 check(
-  "get_file_text and get_page_text are registered (13 tools)",
-  tools.includes("get_file_text") && tools.includes("get_page_text") && tools.length === 13,
+  "get_file_text, get_page_text and get_my_scores are registered (14 tools)",
+  ["get_file_text", "get_page_text", "get_my_scores"].every((t) => tools.includes(t)) && tools.length === 14,
   tools.join(",")
 );
 
@@ -204,6 +245,45 @@ const lockedPage = await call("get_page_text", { course_id: "9", page_url: "lock
 check("Page: locked page is a clear error", lockedPage.isError && /locked for you.*Unlocks on Dec 1/.test(lockedPage.text), lockedPage.text);
 const missingPage = await call("get_page_text", { course_id: "9", page_url: "nope" });
 check("Page: missing page is an error", missingPage.isError && /404/.test(missingPage.text), missingPage.text);
+
+// ---------- Grades ----------
+const scores = await call("get_my_scores", { course_id: "9" });
+console.log("\n--- get_my_scores (hidden totals) ---\n" + scores.text + "\n");
+check("Scores: says the instructor hides the course total", /hides the course total/.test(scores.text), scores.text);
+check("Scores: graded row with percentage", scores.text.includes("| TT1 | Assignments | 38/42 (90.5%) | graded |"));
+check("Scores: excused / missing / submitted / not visible statuses",
+  /\| Week 1 Tutorial \|.*\| excused \|/.test(scores.text) &&
+  /\| Week 2 Tutorial \|.*\| missing; due 2026-09-20 \|/.test(scores.text) &&
+  /\| Week 3 Tutorial \|.*\| submitted 2026-09-27, late, no score yet \|/.test(scores.text) &&
+  /\| TT2 \| Assignments \| –\/42 \| no score visible/.test(scores.text), scores.text);
+check("Scores: omitted item shown but not counted; '|' in names escaped",
+  scores.text.includes("| Bonus / quiz | Assignments | 1.5/2 (75.0%) | graded, late; not counted in final grade |") &&
+  scores.text.includes("Graded and counted: 1 item, 38/42 points (90.5%)."), scores.text);
+check("Scores: status counts", scores.text.includes("Status of all 6 assignments: 2 graded, 1 excused, 1 missing, 1 submitted, 1 no score visible."));
+check("Scores: no weights → points to the course outline", /does not use assignment-group weights/.test(scores.text) && /course outline/.test(scores.text));
+
+const weighted = await call("get_my_scores", { course_id: "8" });
+console.log("--- get_my_scores (weighted) ---\n" + weighted.text.split("\n| Assignment")[0] + "\n");
+check("Scores: no hidden-total note when totals are shown", !/hides the course total/.test(weighted.text));
+check("Scores: per-group totals with weights",
+  weighted.text.includes("- Tests, weight 60%: 80/100 (80.0%), 1 graded") && weighted.text.includes("- Labs, weight 40%: 9/10 (90.0%), 1 graded"), weighted.text);
+check("Scores: weighted percentage", weighted.text.includes("Weighted by Canvas group weights: 84.0% over the 100% of the course weight"), weighted.text);
+check("Scores: drop rules flagged as not applied", /Drop rules exist \(Tests: drop lowest 1\) but are not applied/.test(weighted.text), weighted.text);
+check("Scores: requests include[]=submission", log.assignmentIncludes.length >= 2 && log.assignmentIncludes.every((i) => i.includes("submission")), JSON.stringify(log.assignmentIncludes));
+
+const assignments = await call("list_assignments", { course_id: "9" });
+const parsed = JSON.parse(assignments.text);
+check("list_assignments: own status and score included", parsed[0].my_status === "graded" && parsed[0].my_score === 38 && parsed[2].my_status === "missing", assignments.text.slice(0, 600));
+check("list_assignments: course-wide flags and secure_params removed",
+  !/has_submitted_submissions|graded_submissions_exist|secure_params|JWT\.SECRET/.test(assignments.text), assignments.text.slice(0, 600));
+check("list_assignments: description as plain text", parsed[0].description === "Term test one", parsed[0].description);
+
+const hiddenGrades = await call("get_course_grades", { course_id: "9" });
+check("get_course_grades: hidden totals explained", /hidden by the instructor.*get_my_scores/.test(hiddenGrades.text), hiddenGrades.text);
+const allGrades = JSON.parse((await call("list_all_grades", {})).text);
+check("list_all_grades: visible totals kept, nulls and html_url dropped",
+  allGrades[1].grades.current_score === 84 && !("current_grade" in allGrades[1].grades) && !("html_url" in allGrades[1].grades) &&
+  typeof allGrades[0].grades === "string", JSON.stringify(allGrades));
 
 await client.close();
 quercus.close();

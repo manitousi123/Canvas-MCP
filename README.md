@@ -80,9 +80,10 @@ Set `QUERCUS_BASE_URL` to your school's Canvas API, for example `https://yoursch
 | Tool | What it does |
 |---|---|
 | `list_courses` | Your active, completed, or all enrolled courses |
-| `list_assignments` | Assignments for a course, optionally filtered (upcoming, overdue, ungraded, and more) |
-| `get_course_grades` | Your grade and enrollment info for one course |
-| `list_all_grades` | Your grades across all courses |
+| `list_assignments` | Assignments for a course, optionally filtered (upcoming, overdue, ungraded, and more), with your own submission status |
+| `get_course_grades` | Your course total for one course, or a note that the instructor hides it |
+| `list_all_grades` | Your course totals across all courses, where shown |
+| `get_my_scores` | Your score and status for every assignment in a course, with totals *(added in this fork)* |
 | `list_announcements` | Announcements for one or more courses |
 | `list_todo` | Your Quercus to-do list |
 | `list_upcoming_events` | Upcoming events and due dates |
@@ -109,6 +110,8 @@ Set `QUERCUS_BASE_URL` to your school's Canvas API, for example `https://yoursch
   - the files it links to, with their file IDs for `get_file_text`;
   - the other course pages it links to, and any outside links.
 - **Clearer errors for hidden Files tabs.** When `list_files` gets a 403, it explains that the Files tab is hidden and how to reach the files anyway, so Claude doesn't fall back to a browser that needs your sign-in.
+- **`get_my_scores` tool.** Many instructors hide the course total, so Quercus gives no overall grade. This tool still shows your posted score for each assignment, with a status (graded, submitted, missing, excused, or no score visible yet), totals per assignment group, and a weighted total when the course uses Canvas group weights. If it doesn't, the tool says the weighting is probably in the course outline.
+- **Grade tools that are harder to misread.** `list_assignments` now shows your own status and score for each assignment and drops course-wide fields (such as whether *any* student has submitted) that were easy to mistake for yours. `get_course_grades` and `list_all_grades` say when a course hides its total.
 - **Safer downloads.** The token is only sent to your Quercus host. When Quercus redirects a download to its file storage host, the token is not sent there. Files over 50 MB are refused (change with `QUERCUS_MAX_FILE_MB`).
 - **Rate-limit retry.** Requests that Canvas throttles (`403 Rate Limit Exceeded` or `429`), server errors (5xx) and network errors are retried up to 4 times with backoff. `Retry-After` is honoured.
 - **Pagination.** List tools now read up to 10 pages (was 3) and say when results were cut off.
@@ -135,9 +138,10 @@ npm test        # build, then run the end-to-end tests against a mock server
 Source is in `src/`:
 
 - `canvas.ts`: API client, pagination, retry and file download.
-- `index.ts`: the original tools.
+- `index.ts`: the other original tools.
 - `fileText.ts`: the `get_file_text` tool.
 - `pageText.ts`: the `get_page_text` tool.
+- `grades.ts`: `get_my_scores` and the grade and assignment tools.
 - `extract.ts`: text extraction for each file type.
 
 ## Disclaimer

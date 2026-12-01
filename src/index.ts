@@ -4,6 +4,7 @@ import { z } from "zod";
 import { CanvasApiError, canvasGet, canvasGetOne, type CanvasList } from "./canvas.js";
 import { registerFileTextTool } from "./fileText.js";
 import { registerPageTextTool } from "./pageText.js";
+import { registerGradeTools } from "./grades.js";
 
 /** Formats a list result, adding a note when pagination stopped early. */
 function listResult(list: CanvasList<unknown>) {
@@ -18,7 +19,7 @@ Note: results were truncated after ${list.items.length} items; more exist on Que
 
 const server = new McpServer({
   name: "quercus",
-  version: "1.2.0",
+  version: "1.3.0",
 });
 
 server.registerTool(
@@ -35,56 +36,6 @@ server.registerTool(
       params: { enrollment_state: enrollment_state ?? "active", per_page: 100 },
     });
     return listResult(courses);
-  }
-);
-
-server.registerTool(
-  "list_assignments",
-  {
-    title: "List assignments for a course",
-    description: "List assignments for a given Quercus course, optionally filtered by bucket.",
-    inputSchema: {
-      course_id: z.string(),
-      bucket: z.enum(["past", "overdue", "undated", "ungraded", "unsubmitted", "upcoming", "future"]).optional(),
-    },
-  },
-  async ({ course_id, bucket }) => {
-    const assignments = await canvasGet(`/courses/${course_id}/assignments`, {
-      params: { bucket, per_page: 100 },
-    });
-    return listResult(assignments);
-  }
-);
-
-server.registerTool(
-  "get_course_grades",
-  {
-    title: "Get grades for a course",
-    description: "Get the current user's grades/enrollment info for a specific course.",
-    inputSchema: {
-      course_id: z.string(),
-    },
-  },
-  async ({ course_id }) => {
-    const enrollments = await canvasGet(`/courses/${course_id}/enrollments`, {
-      params: { "user_id": "self" },
-    });
-    return listResult(enrollments);
-  }
-);
-
-server.registerTool(
-  "list_all_grades",
-  {
-    title: "List grades across all courses",
-    description: "List the current user's enrollments and grades across all active courses.",
-    inputSchema: {},
-  },
-  async () => {
-    const enrollments = await canvasGet("/users/self/enrollments", {
-      params: { per_page: 100 },
-    });
-    return listResult(enrollments);
   }
 );
 
@@ -219,6 +170,7 @@ server.registerTool(
 
 registerFileTextTool(server);
 registerPageTextTool(server);
+registerGradeTools(server);
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

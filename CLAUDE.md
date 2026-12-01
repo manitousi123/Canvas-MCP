@@ -37,12 +37,13 @@ This is a **local, personal-use tool** using a personal access token.
 | File | Role |
 |---|---|
 | `src/canvas.ts` | API client: pagination (up to 10 pages, flags truncation), retry/backoff, safe file download |
-| `src/index.ts` | The 11 original tools; list tools use `listResult()` to add a truncation note; `list_files` explains a 403 |
+| `src/index.ts` | The other original tools; list tools use `listResult()` to add a truncation note; `list_files` explains a 403 |
+| `src/grades.ts` | `get_my_scores`, plus `list_assignments`, `get_course_grades`, `list_all_grades` (moved here, compact output) |
 | `src/fileText.ts` | `get_file_text` tool; `loadFileText()` is the seam for the cache; page-range parsing and output rendering |
 | `src/pageText.ts` | `get_page_text` tool; `collectLinks()` sorts page links into files, pages and other links |
 | `src/extract.ts` | Text extraction: PDF (unpdf), PPTX (jszip + fast-xml-parser), DOCX (mammoth), HTML (`htmlToText`, keeps equation-editor LaTeX), plain text |
 | `test/make-fixtures.mjs` | Generates small PDF/PPTX/DOCX test files |
-| `test/e2e.mjs` | Mock Quercus + mock storage host, driven through a real MCP stdio client (35 checks) |
+| `test/e2e.mjs` | Mock Quercus + mock storage host, driven through a real MCP stdio client (51 checks) |
 
 - `npm run build`, `npm test` (builds, generates fixtures into `test/.fixtures/`, runs e2e).
 - **Requires Node 24** because unpdf 2.x does. The README says so.
@@ -79,6 +80,22 @@ picked up and reads course material):
 - Tool descriptions for `get_course_modules`, `get_file_text` and `list_files` now route Claude: File items →
   `get_file_text`, Page items → `get_page_text`.
 
+Grades (version 1.3.0; mock-tested, and confirmed live on MAT244 on 2026-12-01: "working perfectly"):
+
+- **`get_my_scores(course_id)`**: fetches the course, `/assignment_groups` and
+  `/assignments?include[]=submission` in parallel. Prints a table (assignment, group, score with %, status)
+  and a summary: graded-and-counted points total, status counts, per-group totals, and a weighted total only
+  when `apply_assignment_group_weights` is on. Says when the course hides its total, says when there are no
+  Canvas weights (points to the course outline), and flags drop rules as not applied.
+- Status comes only from the user's own submission (`submissionStatus()`): excused → graded (score present,
+  "late" noted) → missing → submitted (no score yet) → "no score visible (not graded yet, or not posted yet)".
+  `omit_from_final_grade` items are shown but not counted.
+- **`list_assignments`** now requests `include[]=submission` and returns compact objects (`compactAssignment`):
+  dates, points, types, group, plain-text description (400 chars), `my_status`, `my_score`. Course-wide flags
+  and `secure_params` are gone.
+- **`get_course_grades` / `list_all_grades`** return compact enrollments; when no score fields are present,
+  `grades` says the instructor hides the total and points to `get_my_scores`.
+
 ## Live test findings (2026-11-30, MAT244)
 
 - The server connects and works with a real token.
@@ -111,30 +128,17 @@ picked up and reads course material):
 
 ## Next steps (in order)
 
-1. **Per-assignment scores** (proposed, not started): add `get_my_scores(course_id)`:
-   - `GET /courses/:id/assignments?include[]=submission` plus `GET /courses/:id/assignment_groups`.
-   - Compact table: assignment, group, points possible, the user's score/grade, status (graded, submitted,
-     missing, late, excused, not posted yet).
-   - Summary: total of posted scores vs points possible; weighted by group only when Canvas has group weights
-     (`apply_assignment_group_weights`). Say when the course hides its totals, and that weights may only be
-     in the course outline (read it with `get_file_text`).
-   - Make `get_course_grades` say when totals are hidden and point to `get_my_scores`.
-   - Fix `list_assignments` so Claude can't misread course-wide flags: drop `has_submitted_submissions` /
-     `graded_submissions_exist`, `secure_params` etc. (overlaps with step 2).
-   - Mock tests, then live test: "can you see my MAT244 grades?".
-   - Still worth watching from the Pages test: a course whose Pages tab is hidden, and content in other item
-     types (Assignments, Discussions) that may need their own tool.
-2. **Trim tool output**: return only useful fields from `list_courses`, `get_course_modules` and other list
-   tools to save context.
-3. **Local cache** (original plan step 3):
+1. **Trim tool output**: return only useful fields from `list_courses`, `get_course_modules` and the other list
+   tools still in `index.ts`, to save context. (The grade and assignment tools are already compact.)
+2. **Local cache** (original plan step 3):
    - Cache extracted file text (and possibly page text) outside the repo, default `~/.cache/quercus-mcp/`,
      since it holds course content.
    - Key on `file_id` + `modified_at` (pages: `updated_at`); metadata is always fetched live, so invalidation
      is automatic. Wrap `loadFileText()`.
    - Keep fast-changing data (due dates, announcements, grades) as live API calls.
-4. **`make_cards`** (original plan step 4): generate Anki cloze cards from extracted text and export a `.txt`
+3. **`make_cards`** (original plan step 4): generate Anki cloze cards from extracted text and export a `.txt`
    for Anki import. **Waiting on Mani's Anki flashcards skill** so the format and export match it.
-5. **OCR for scanned slides** (deferred until a scanned deck shows up). Preferred: render low-text pages to
+4. **OCR for scanned slides** (deferred until a scanned deck shows up). Preferred: render low-text pages to
    images (e.g. `@napi-rs/canvas`) and return them as image content for Claude to read. Alternative:
    `tesseract.js` locally (offline, plain text, weaker on math and diagrams).
 
@@ -146,3 +150,5 @@ picked up and reads course material):
 - Package `repository` URL still points to upstream; change it once the fork has its own remote.
 - If some Canvas `url` for a file is not on the Quercus host, `downloadFile` refuses it. Revisit only if that
   happens in practice.
+- Still worth watching: a course whose Pages tab is hidden, and content in other item types (Assignments,
+  Discussions) that may need their own tool.
