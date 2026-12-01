@@ -1,8 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { canvasGet, canvasGetOne, type CanvasList } from "./canvas.js";
+import { CanvasApiError, canvasGet, canvasGetOne, type CanvasList } from "./canvas.js";
 import { registerFileTextTool } from "./fileText.js";
+import { registerPageTextTool } from "./pageText.js";
 
 /** Formats a list result, adding a note when pagination stopped early. */
 function listResult(list: CanvasList<unknown>) {
@@ -17,7 +18,7 @@ Note: results were truncated after ${list.items.length} items; more exist on Que
 
 const server = new McpServer({
   name: "quercus",
-  version: "1.0.0",
+  version: "1.2.0",
 });
 
 server.registerTool(
@@ -156,14 +157,28 @@ server.registerTool(
   "list_files",
   {
     title: "List course files",
-    description: "List files available in a Quercus course.",
+    description:
+      "List files available in a Quercus course. Many courses hide their Files tab, which makes this fail; " +
+      "then find files through get_course_modules or get_page_text instead.",
     inputSchema: {
       course_id: z.string(),
     },
   },
   async ({ course_id }) => {
-    const files = await canvasGet(`/courses/${course_id}/files`, { params: { per_page: 100 } });
-    return listResult(files);
+    try {
+      const files = await canvasGet(`/courses/${course_id}/files`, { params: { per_page: 100 } });
+      return listResult(files);
+    } catch (err) {
+      if (err instanceof CanvasApiError && (err.status === 401 || err.status === 403)) {
+        throw new Error(
+          `This course hides its Files tab from students, so its files can't be listed (Quercus returned ${err.status}). ` +
+            "Its files are usually still readable: call get_course_modules, then read File items with " +
+            "get_file_text (file_id = content_id) and Page items with get_page_text (page_url), which also " +
+            "lists the files each page links to. Don't open Quercus in a browser; it needs the user's sign-in."
+        );
+      }
+      throw err;
+    }
   }
 );
 
@@ -186,7 +201,10 @@ server.registerTool(
   "get_course_modules",
   {
     title: "List course modules",
-    description: "List the modules (and items) for a Quercus course.",
+    description:
+      "List the modules (and items) for a Quercus course. This is the main way to find course content: " +
+      "read items of type File with get_file_text (file_id = content_id) and items of type Page with " +
+      "get_page_text (page_url). Pages such as tutorial sheets or lecture notes often link to further files.",
     inputSchema: {
       course_id: z.string(),
     },
@@ -200,6 +218,7 @@ server.registerTool(
 );
 
 registerFileTextTool(server);
+registerPageTextTool(server);
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

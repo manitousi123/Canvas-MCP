@@ -71,6 +71,37 @@ quercus = await listen((req, res) => {
     res.writeHead(200, { "Content-Type": "application/json", Link: next });
     return res.end(JSON.stringify([{ id: page }]));
   }
+  if (url.pathname === "/api/v1/courses/7/files") {
+    res.writeHead(403, { "Content-Type": "application/json" });
+    return res.end('{"status":"unauthorized","errors":[{"message":"user not authorized to perform that action"}]}');
+  }
+  if (url.pathname === "/api/v1/courses/9/pages/week-11-tutorial") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    return res.end(JSON.stringify({
+      title: "Week 11 Tutorial", url: "week-11-tutorial", updated_at: "2026-11-24T09:00:00Z",
+      body: `<h2>Series solutions</h2><p>Solve <img class="equation_image" title="y'' + xy = 0" ` +
+        `src="/equation_images/abc" alt="LaTeX: y'' + xy = 0" data-equation-content="y'' + xy = 0"> near ` +
+        `<img class="equation_image" alt="LaTeX: x_0 = 0" data-equation-content="|x| &lt; 2"> using power series.</p>` +
+        `<ul><li>Find the recurrence</li><li>Radius &amp; interval</li></ul>` +
+        `<table><tr><th>Part</th><th>Marks</th></tr><tr><td>a</td><td>2</td></tr></table>` +
+        `<p><a class="instructure_file_link" href="${base}/courses/9/files/555?wrap=1" ` +
+        `data-api-endpoint="${base}/api/v1/courses/9/files/555">Tutorial 11 sheet.pdf</a> and ` +
+        `<a href="/courses/9/files/555/download">same sheet again</a>, ` +
+        `<a href="/courses/9/files/556/download?download_frd=1">Solutions.pdf</a>, ` +
+        `<a href="/courses/9/pages/week-10-tutorial">Week 10</a>, ` +
+        `<a href="https://example.com/notes">Textbook site</a>, <a href="#top">top</a>, ` +
+        `<a href="mailto:ta@example.com">email TA</a></p>` +
+        `<p><img src="/courses/9/files/777/preview" alt="Phase portrait"></p>`,
+    }));
+  }
+  if (url.pathname === "/api/v1/courses/9/front_page") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    return res.end(JSON.stringify({ title: "Home", url: "home", body: "<p>Welcome to MAT244</p>" }));
+  }
+  if (url.pathname === "/api/v1/courses/9/pages/locked-page") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    return res.end(JSON.stringify({ title: "Secret", url: "locked-page", body: null, locked_for_user: true, lock_explanation: "Unlocks on Dec 1." }));
+  }
   res.writeHead(404).end("{}");
 });
 
@@ -93,7 +124,11 @@ const call = async (name, args) => {
 };
 
 const tools = (await client.listTools()).tools.map((t) => t.name);
-check("get_file_text is registered (12 tools)", tools.includes("get_file_text") && tools.length === 12, tools.join(","));
+check(
+  "get_file_text and get_page_text are registered (13 tools)",
+  tools.includes("get_file_text") && tools.includes("get_page_text") && tools.length === 13,
+  tools.join(",")
+);
 
 const pdf = await call("get_file_text", { file_id: "1" });
 console.log("\n--- PDF output ---\n" + pdf.text + "\n");
@@ -136,6 +171,39 @@ check("Token never sent to storage host", log.storageAuth.length >= 3 && log.sto
 
 const list = await call("list_files", { course_id: "9" });
 check("Pagination stops at 10 pages with truncation note", /truncated after 10 items/.test(list.text), list.text.slice(-200));
+
+const hidden = await call("list_files", { course_id: "7" });
+check(
+  "list_files 403 explains the hidden Files tab and points to modules",
+  hidden.isError && /hides its Files tab/.test(hidden.text) && /get_course_modules/.test(hidden.text) && /get_page_text/.test(hidden.text),
+  hidden.text
+);
+
+const page = await call("get_page_text", { course_id: "9", page_url: "week-11-tutorial" });
+console.log("\n--- Page output ---\n" + page.text + "\n");
+check("Page: title and updated date", /^Page: Week 11 Tutorial \(course 9, page_url "week-11-tutorial"\)\nUpdated: 2026-11-24/.test(page.text), page.text);
+check("Page: heading and list text", page.text.includes("Series solutions") && page.text.includes("- Radius & interval"));
+check("Page: equation image kept as LaTeX", page.text.includes("Solve $y'' + xy = 0$ near"));
+check("Page: LaTeX containing '<' survives", page.text.includes("$|x| < 2$ using power series"));
+check("Page: table cells separated", page.text.includes("Part | Marks"));
+check(
+  "Page: linked files listed once each, with link text",
+  /- file_id 555: Tutorial 11 sheet\.pdf\n- file_id 556: Solutions\.pdf\n- file_id 777: \[image\] Phase portrait/.test(page.text) &&
+    page.text.match(/file_id 555/g).length === 1,
+  page.text
+);
+check("Page: linked page listed", page.text.includes(`- course_id 9, page_url "week-10-tutorial": Week 10`));
+check(
+  "Page: external link listed; anchors and mailto skipped",
+  page.text.includes("- Textbook site: https://example.com/notes") && !page.text.includes("#top") && !page.text.includes("mailto"),
+  page.text
+);
+const front = await call("get_page_text", { course_id: "9", page_url: "front_page" });
+check("Page: front_page uses the front page endpoint", !front.isError && front.text.includes("Welcome to MAT244"), front.text);
+const lockedPage = await call("get_page_text", { course_id: "9", page_url: "locked-page" });
+check("Page: locked page is a clear error", lockedPage.isError && /locked for you.*Unlocks on Dec 1/.test(lockedPage.text), lockedPage.text);
+const missingPage = await call("get_page_text", { course_id: "9", page_url: "nope" });
+check("Page: missing page is an error", missingPage.isError && /404/.test(missingPage.text), missingPage.text);
 
 await client.close();
 quercus.close();

@@ -37,11 +37,12 @@ This is a **local, personal-use tool** using a personal access token.
 | File | Role |
 |---|---|
 | `src/canvas.ts` | API client: pagination (up to 10 pages, flags truncation), retry/backoff, safe file download |
-| `src/index.ts` | The 11 original tools; list tools use `listResult()` to add a truncation note |
+| `src/index.ts` | The 11 original tools; list tools use `listResult()` to add a truncation note; `list_files` explains a 403 |
 | `src/fileText.ts` | `get_file_text` tool; `loadFileText()` is the seam for the cache; page-range parsing and output rendering |
-| `src/extract.ts` | Text extraction: PDF (unpdf), PPTX (jszip + fast-xml-parser), DOCX (mammoth), HTML, plain text |
+| `src/pageText.ts` | `get_page_text` tool; `collectLinks()` sorts page links into files, pages and other links |
+| `src/extract.ts` | Text extraction: PDF (unpdf), PPTX (jszip + fast-xml-parser), DOCX (mammoth), HTML (`htmlToText`, keeps equation-editor LaTeX), plain text |
 | `test/make-fixtures.mjs` | Generates small PDF/PPTX/DOCX test files |
-| `test/e2e.mjs` | Mock Quercus + mock storage host, driven through a real MCP stdio client (23 checks) |
+| `test/e2e.mjs` | Mock Quercus + mock storage host, driven through a real MCP stdio client (35 checks) |
 
 - `npm run build`, `npm test` (builds, generates fixtures into `test/.fixtures/`, runs e2e).
 - **Requires Node 24** because unpdf 2.x does. The README says so.
@@ -65,6 +66,19 @@ Commit `8484b61` on `feat/get-file-text` (not merged or pushed):
 - **Pagination**: up to 10 pages (was 3), with a "results truncated" note.
 - README, LICENSE and package.json updated for the fork (version 1.1.0).
 
+Reading Canvas Pages (version 1.2.0; mock-tested, and confirmed live on MAT244 on 2026-12-01: the new tool is
+picked up and reads course material):
+
+- **`get_page_text(course_id, page_url)`**: `GET /courses/:id/pages/:page_url` (or `/front_page` when
+  `page_url` is `"front_page"`). Returns title, `updated_at` and body text, with equation-editor images kept as
+  `$LaTeX$`, table cells separated by `|`, and lists as `- ` lines. Lists linked files (file ID + link text,
+  deduplicated; course images included), linked course pages, and other links. Locked pages give a clear error.
+- **`list_files` 403/401** now says the Files tab is hidden and points to `get_course_modules` →
+  `get_file_text` / `get_page_text`, and tells Claude not to use a browser. `CanvasApiError` carries the
+  HTTP status so tools can react to it.
+- Tool descriptions for `get_course_modules`, `get_file_text` and `list_files` now route Claude: File items →
+  `get_file_text`, Page items → `get_page_text`.
+
 ## Live test findings (2026-11-30, MAT244)
 
 - The server connects and works with a real token.
@@ -77,17 +91,39 @@ Commit `8484b61` on `feat/get-file-text` (not merged or pushed):
 - The "Week 11 Tutorial" quiz is hidden from students; nothing can read it until it is released.
 - `list_courses` and `get_course_modules` return raw Canvas JSON: thousands of tokens of mostly unneeded fields.
 
+## Live test findings (2026-12-01, grades)
+
+- Asked "can you see my MAT244 grades?", Claude said it could not. Cause, confirmed live:
+  - **Course totals are hidden by the instructor.** MAT244 (and STA260) have `hide_final_grades: true`, so
+    `get_course_grades` returns an enrollment whose `grades` holds only `html_url`: no `current_score` or
+    `final_score`. This is intended by the course, and the API honours it.
+  - **Per-assignment scores are never requested.** `list_assignments` calls `/assignments` without
+    `include[]=submission`, so the user's own submission (score, grade, submitted/missing/late) is not in the
+    response at all.
+  - **Claude misread course-wide flags.** `has_submitted_submissions` and `graded_submissions_exist` mean
+    *any* student has a submission, not the user, so "CLA1, TT1, CLA2 and Tutorials 1-2 are submitted or
+    graded" was not about the user.
+  - MAT244 uses `post_manually: true`; `muted: true` items (Week 11 and 12 Tutorials, TT2) are not posted yet,
+    so their scores will stay hidden until the instructor posts them.
+  - All MAT244 assignments are in one assignment group, so the grade weights are only in the course outline
+    PDF, not in Canvas.
+  - `list_assignments` output is very large (descriptions, `secure_params` JWTs, many unused flags).
+
 ## Next steps (in order)
 
-1. **Read Canvas Pages** (agreed fix, not started):
-   - Add `get_page_text(course_id, page_url)`: `GET /courses/:id/pages/:page_url` → title, `updated_at`,
-     body text (reuse `htmlToText` from `extract.ts`), and a list of linked files (file ID + link text, from
-     hrefs containing `/files/<id>`) so Claude can follow up with `get_file_text`.
-   - Make the `list_files` 403 say the Files tab is hidden and point to `get_course_modules` → `get_file_text`.
-   - Update tool descriptions: in `get_course_modules`, Page items → `get_page_text`, File items →
-     `get_file_text`; tell Claude not to fall back to the browser.
-   - Add e2e tests for the Page tool and the 403 message.
-   - Then re-test live: "read my week 11 MAT244 tutorial".
+1. **Per-assignment scores** (proposed, not started): add `get_my_scores(course_id)`:
+   - `GET /courses/:id/assignments?include[]=submission` plus `GET /courses/:id/assignment_groups`.
+   - Compact table: assignment, group, points possible, the user's score/grade, status (graded, submitted,
+     missing, late, excused, not posted yet).
+   - Summary: total of posted scores vs points possible; weighted by group only when Canvas has group weights
+     (`apply_assignment_group_weights`). Say when the course hides its totals, and that weights may only be
+     in the course outline (read it with `get_file_text`).
+   - Make `get_course_grades` say when totals are hidden and point to `get_my_scores`.
+   - Fix `list_assignments` so Claude can't misread course-wide flags: drop `has_submitted_submissions` /
+     `graded_submissions_exist`, `secure_params` etc. (overlaps with step 2).
+   - Mock tests, then live test: "can you see my MAT244 grades?".
+   - Still worth watching from the Pages test: a course whose Pages tab is hidden, and content in other item
+     types (Assignments, Discussions) that may need their own tool.
 2. **Trim tool output**: return only useful fields from `list_courses`, `get_course_modules` and other list
    tools to save context.
 3. **Local cache** (original plan step 3):

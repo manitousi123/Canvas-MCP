@@ -2,6 +2,9 @@ const BASE_URL = (process.env.QUERCUS_BASE_URL ?? "https://q.utoronto.ca/api/v1"
 const BASE_ORIGIN = new URL(BASE_URL).origin;
 const TOKEN = process.env.QUERCUS_API_TOKEN;
 
+/** The Quercus web origin, e.g. https://q.utoronto.ca. */
+export const quercusOrigin = BASE_ORIGIN;
+
 if (!TOKEN) {
   throw new Error(
     "QUERCUS_API_TOKEN is not set. Generate a token at https://q.utoronto.ca/profile/settings " +
@@ -116,9 +119,23 @@ function redactUrl(url: string): string {
   }
 }
 
-async function apiError(res: Response, url: string): Promise<Error> {
+/** A non-2xx response from Quercus. `status` lets tools explain common cases (e.g. a hidden tab → 403). */
+export class CanvasApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+    this.name = "CanvasApiError";
+  }
+}
+
+async function apiError(res: Response, url: string): Promise<CanvasApiError> {
   const body = await res.text().catch(() => "");
-  return new Error(`Quercus API error ${res.status} ${res.statusText} for ${redactUrl(url)}: ${body.slice(0, 500)}`);
+  return new CanvasApiError(
+    res.status,
+    `Quercus API error ${res.status} ${res.statusText} for ${redactUrl(url)}: ${body.slice(0, 500)}`
+  );
 }
 
 /** Authenticated GET against the Canvas API host. */

@@ -139,8 +139,8 @@ export function registerFileTextTool(server: McpServer): void {
       description:
         "Download a Quercus course file and return its text, split into numbered pages (PDF), slides (PPTX, " +
         "including speaker notes) or parts (DOCX, HTML, plain text). Use `pages` to read a range of a long file. " +
-        "Find file IDs with list_files, or with get_course_modules (items of type File: use content_id) when the " +
-        "course hides its Files tab.",
+        "Find file IDs with get_course_modules (items of type File: use content_id), in the linked-files list " +
+        "of get_page_text, or with list_files when the course's Files tab is visible.",
       inputSchema: {
         file_id: z.string(),
         pages: z

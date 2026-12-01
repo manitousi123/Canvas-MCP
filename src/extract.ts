@@ -226,15 +226,38 @@ function decodeEntities(s: string): string {
   });
 }
 
-function htmlToText(html: string): string {
-  return decodeEntities(
+export function htmlToText(html: string): string {
+  // Canvas equation-editor images: keep the LaTeX, which is the only copy of the maths. It is swapped for
+  // a placeholder until tags are stripped, since LaTeX like "x < 2" would otherwise look like a tag.
+  const equations: string[] = [];
+  const text = decodeEntities(
     html
       .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, "")
+      .replace(/<img\b[^>]*>/gi, (img) => {
+        const latex = attr(img, "data-equation-content") ?? attr(img, "alt")?.replace(/^LaTeX:\s*/i, "");
+        if (!/equation_image/.test(img) || !latex) return "";
+        equations.push(latex);
+        return ` \u0000${equations.length - 1}\u0000 `;
+      })
       .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<\/(p|div|li|h[1-6]|tr|section|article)>/gi, "\n")
+      .replace(/<\/t[dh]>/gi, " | ")
+      .replace(/<\/(p|div|li|h[1-6]|tr|section|article|table|ul|ol|blockquote|pre)>/gi, "\n")
+      .replace(/<h[1-6][^>]*>/gi, "\n")
       .replace(/<li[^>]*>/gi, "- ")
       .replace(/<[^>]+>/g, "")
   );
+  return tidy(
+    text
+      .replace(/(\S)[ \t]{2,}/g, "$1 ") // collapse inner runs of spaces, keep leading indentation
+      .replace(/[ \t]*\|[ \t]*(\n|$)/g, "$1") // drop the trailing cell separator on table rows
+      .replace(/\u0000(\d+)\u0000/g, (_, i: string) => `$${equations[Number(i)]}$`)
+  );
+}
+
+/** Reads one attribute from an HTML tag string, entity-decoded. */
+export function attr(tag: string, name: string): string | undefined {
+  const m = tag.match(new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, "i"));
+  return m ? decodeEntities(m[2] ?? m[3]) : undefined;
 }
 
 /** Normalises line endings and trims runs of blank lines and trailing spaces. */

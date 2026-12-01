@@ -91,6 +91,7 @@ Set `QUERCUS_BASE_URL` to your school's Canvas API, for example `https://yoursch
 | `get_file_download_url` | Metadata and an authenticated download link for a file |
 | `get_course_modules` | A course's modules and their items |
 | `get_file_text` | Text of a course file (PDF, PPTX, DOCX, HTML, plain text), split into numbered pages or slides *(added in this fork)* |
+| `get_page_text` | Text of a course Page (tutorial sheets, lecture-notes pages), with maths as LaTeX and a list of the files it links to *(added in this fork)* |
 
 ## What this fork adds
 
@@ -101,11 +102,17 @@ Set `QUERCUS_BASE_URL` to your school's Canvas API, for example `https://yoursch
   - Use `pages` (for example `"1-20"` or `"3,5-7"`) and `max_chars` (default 60,000) to read long files in pieces. The output says which range to ask for next.
   - Pages or slides with almost no text (scanned pages, image-only slides) are listed as low-text. OCR is not done yet.
   - Older `.ppt` and `.doc` files are not supported. Re-save them as `.pptx` or `.docx`.
-  - If a course hides its Files tab, `list_files` fails. Find file IDs with `get_course_modules` instead (items of type `File`; use `content_id`).
+  - If a course hides its Files tab, `list_files` fails. Find file IDs with `get_course_modules` instead (items of type `File`; use `content_id`), or from the linked files that `get_page_text` lists.
+- **`get_page_text` tool.** Many courses put tutorial sheets and lecture notes on Quercus Pages rather than in Files. This tool reads a Page by its `page_url` (from `get_course_modules`, or `front_page` for the course home page) and returns:
+  - the text, with headings, lists and table rows kept readable;
+  - maths from the Quercus equation editor as LaTeX (`$...$`);
+  - the files it links to, with their file IDs for `get_file_text`;
+  - the other course pages it links to, and any outside links.
+- **Clearer errors for hidden Files tabs.** When `list_files` gets a 403, it explains that the Files tab is hidden and how to reach the files anyway, so Claude doesn't fall back to a browser that needs your sign-in.
 - **Safer downloads.** The token is only sent to your Quercus host. When Quercus redirects a download to its file storage host, the token is not sent there. Files over 50 MB are refused (change with `QUERCUS_MAX_FILE_MB`).
 - **Rate-limit retry.** Requests that Canvas throttles (`403 Rate Limit Exceeded` or `429`), server errors (5xx) and network errors are retried up to 4 times with backoff. `Retry-After` is honoured.
 - **Pagination.** List tools now read up to 10 pages (was 3) and say when results were cut off.
-- **Tests.** `npm test` runs the tools against a mock Quercus server and generated PDF, PPTX and DOCX files.
+- **Tests.** `npm test` runs the tools against a mock Quercus server and generated PDF, PPTX and DOCX files, plus a sample course Page.
 
 Planned: a local cache for extracted file text, and a `make_cards` tool that turns course text into Anki cloze cards.
 
@@ -130,6 +137,7 @@ Source is in `src/`:
 - `canvas.ts`: API client, pagination, retry and file download.
 - `index.ts`: the original tools.
 - `fileText.ts`: the `get_file_text` tool.
+- `pageText.ts`: the `get_page_text` tool.
 - `extract.ts`: text extraction for each file type.
 
 ## Disclaimer
