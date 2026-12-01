@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { canvasGet, canvasGetOne } from "./canvas.js";
+import { jsonList } from "./compact.js";
 import { htmlToText } from "./extract.js";
 
 // ---------------------------------------------------------------------------
@@ -316,8 +317,7 @@ export function registerGradeTools(server: McpServer): void {
       const list = await canvasGet<CanvasAssignment>(`/courses/${encodeURIComponent(course_id)}/assignments`, {
         params: { bucket, include: ["submission"], order_by: "position", per_page: 100 },
       });
-      const note = list.truncated ? `\n\nNote: results were truncated after ${list.items.length} items.` : "";
-      return text(JSON.stringify(list.items.map(compactAssignment), null, 2) + note);
+      return text(jsonList(list.items.map(compactAssignment), list.truncated));
     }
   );
 
@@ -334,7 +334,7 @@ export function registerGradeTools(server: McpServer): void {
       const list = await canvasGet<CanvasEnrollment>(`/courses/${encodeURIComponent(course_id)}/enrollments`, {
         params: { user_id: "self" },
       });
-      return text(JSON.stringify(list.items.map(compactEnrollment), null, 2));
+      return text(jsonList(list.items.map(compactEnrollment), list.truncated));
     }
   );
 
@@ -349,8 +349,7 @@ export function registerGradeTools(server: McpServer): void {
     },
     async () => {
       const list = await canvasGet<CanvasEnrollment>("/users/self/enrollments", { params: { per_page: 100 } });
-      const note = list.truncated ? `\n\nNote: results were truncated after ${list.items.length} items.` : "";
-      return text(JSON.stringify(list.items.map(compactEnrollment), null, 2) + note);
+      return text(jsonList(list.items.map(compactEnrollment), list.truncated));
     }
   );
 }

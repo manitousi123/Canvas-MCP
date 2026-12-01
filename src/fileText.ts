@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { canvasGetOne, downloadFile } from "./canvas.js";
+import { readCachedText, writeCachedText } from "./cache.js";
 import { detectKind, extractText, type Extracted, type Section } from "./extract.js";
 
 const MAX_FILE_MB = Number(process.env.QUERCUS_MAX_FILE_MB ?? 50);
@@ -21,11 +22,18 @@ export interface CanvasFile {
   hidden_for_user?: boolean;
 }
 
+export interface LoadedText {
+  doc: Extracted;
+  /** Set when the text came from the local cache: when it was extracted. */
+  cachedAt?: string;
+}
+
 /**
- * Downloads and extracts a file's text. This is the seam for the local cache:
- * a cached result is valid while `file.modified_at` is unchanged.
+ * Returns a file's text: from the local cache when this exact version of the file was extracted before,
+ * otherwise by downloading and extracting it. Lock, visibility and size checks always run first, against
+ * live metadata, so a file that is now locked is never served from the cache.
  */
-export async function loadFileText(file: CanvasFile): Promise<Extracted> {
+export async function loadFileText(file: CanvasFile): Promise<LoadedText> {
   const name = file.display_name || file.filename;
   const kind = detectKind(file.filename || name, file["content-type"]);
   if (!kind) {
@@ -45,12 +53,19 @@ export async function loadFileText(file: CanvasFile): Promise<Extracted> {
     throw new Error(`"${name}" is ${(file.size / 1e6).toFixed(1)} MB, over the ${MAX_FILE_MB} MB limit (QUERCUS_MAX_FILE_MB).`);
   }
 
+  const key = { id: file.id, modified_at: file.modified_at ?? file.updated_at, size: file.size };
+  const cached = await readCachedText(key);
+  if (cached) return cached;
+
   const bytes = await downloadFile(file.url, maxBytes);
+  let doc: Extracted;
   try {
-    return await extractText(bytes, kind);
+    doc = await extractText(bytes, kind);
   } catch (err) {
     throw new Error(`Could not read "${name}" as ${kind.toUpperCase()}: ${(err as Error).message}`);
   }
+  await writeCachedText(key, doc);
+  return { doc };
 }
 
 /** Parses "3", "1-20" or "1-5,8,10-12" into a sorted list of distinct section numbers. */
@@ -79,7 +94,12 @@ export function formatRange(nums: number[]): string {
 }
 
 /** Renders the requested sections, stopping at maxChars and saying what to request next. */
-export function renderText(file: CanvasFile, doc: Extracted, pages: string | undefined, maxChars: number): string {
+export function renderText(
+  file: CanvasFile,
+  { doc, cachedAt }: LoadedText,
+  pages: string | undefined,
+  maxChars: number
+): string {
   const total = doc.sections.length;
   const unitLower = doc.unit.toLowerCase();
   const requested = pages ? parseRange(pages, total) : doc.sections.map((s) => s.number);
@@ -115,6 +135,13 @@ export function renderText(file: CanvasFile, doc: Extracted, pages: string | und
     `File: ${file.display_name} (id ${file.id})`,
     `Type: ${doc.kind.toUpperCase()}, ${total} ${unitLower}${total === 1 ? "" : "s"}` +
       (file.modified_at ? `, modified ${file.modified_at}` : ""),
+    ...(cachedAt
+      ? [
+          `Source: file checked on Quercus just now and unchanged since its text was extracted on ` +
+            `${cachedAt.slice(0, 10)}, so that text was reused from the local cache instead of downloading the ` +
+            "file again. It is identical to a fresh read.",
+        ]
+      : []),
     `Showing ${unitLower}${shownNums.length === 1 ? "" : "s"} ${formatRange(shownNums)} of ${total}` +
       (cutMidSection
         ? ` (${doc.unit} ${shownNums[0]} cut at ${maxChars} characters; raise max_chars to read all of it)`
@@ -139,7 +166,7 @@ export function registerFileTextTool(server: McpServer): void {
       description:
         "Download a Quercus course file and return its text, split into numbered pages (PDF), slides (PPTX, " +
         "including speaker notes) or parts (DOCX, HTML, plain text). Use `pages` to read a range of a long file. " +
-        "Find file IDs with get_course_modules (items of type File: use content_id), in the linked-files list " +
+        "Find file IDs with get_course_modules (items of type File have a file_id), in the linked-files list " +
         "of get_page_text, or with list_files when the course's Files tab is visible.",
       inputSchema: {
         file_id: z.string(),
@@ -158,8 +185,8 @@ export function registerFileTextTool(server: McpServer): void {
     },
     async ({ file_id, pages, max_chars }) => {
       const file = await canvasGetOne<CanvasFile>(`/files/${encodeURIComponent(file_id)}`);
-      const doc = await loadFileText(file);
-      const text = renderText(file, doc, pages, max_chars ?? DEFAULT_MAX_CHARS);
+      const loaded = await loadFileText(file);
+      const text = renderText(file, loaded, pages, max_chars ?? DEFAULT_MAX_CHARS);
       return { content: [{ type: "text", text }] };
     }
   );

@@ -84,13 +84,13 @@ Set `QUERCUS_BASE_URL` to your school's Canvas API, for example `https://yoursch
 | `get_course_grades` | Your course total for one course, or a note that the instructor hides it |
 | `list_all_grades` | Your course totals across all courses, where shown |
 | `get_my_scores` | Your score and status for every assignment in a course, with totals *(added in this fork)* |
-| `list_announcements` | Announcements for one or more courses |
+| `list_announcements` | Announcements for one or more courses (last 14 days unless you give a start date) |
 | `list_todo` | Your Quercus to-do list |
 | `list_upcoming_events` | Upcoming events and due dates |
 | `list_calendar_events` | Calendar events or assignments in a date range |
 | `list_files` | Files in a course |
 | `get_file_download_url` | Metadata and an authenticated download link for a file |
-| `get_course_modules` | A course's modules and their items |
+| `get_course_modules` | A course's modules and their items, each with the ID needed to read it |
 | `get_file_text` | Text of a course file (PDF, PPTX, DOCX, HTML, plain text), split into numbered pages or slides *(added in this fork)* |
 | `get_page_text` | Text of a course Page (tutorial sheets, lecture-notes pages), with maths as LaTeX and a list of the files it links to *(added in this fork)* |
 
@@ -112,12 +112,15 @@ Set `QUERCUS_BASE_URL` to your school's Canvas API, for example `https://yoursch
 - **Clearer errors for hidden Files tabs.** When `list_files` gets a 403, it explains that the Files tab is hidden and how to reach the files anyway, so Claude doesn't fall back to a browser that needs your sign-in.
 - **`get_my_scores` tool.** Many instructors hide the course total, so Quercus gives no overall grade. This tool still shows your posted score for each assignment, with a status (graded, submitted, missing, excused, or no score visible yet), totals per assignment group, and a weighted total when the course uses Canvas group weights. If it doesn't, the tool says the weighting is probably in the course outline.
 - **Grade tools that are harder to misread.** `list_assignments` now shows your own status and score for each assignment and drops course-wide fields (such as whether *any* student has submitted) that were easy to mistake for yours. `get_course_grades` and `list_all_grades` say when a course hides its total.
+- **Smaller tool output.** Every tool returns only the fields worth reading, one item per line, instead of Quercus's raw JSON (IDs, feature flags, signed tokens). This leaves Claude much more room for the course material itself. Module items name the ID their reader needs (`file_id`, `page_url`, `assignment_id`, `external_url`), and `list_announcements` accepts `start_date` and `end_date` to go past Quercus's default of 14 days.
+- **Local cache for file text.** The text extracted from each file is saved on your computer and reused until the file changes on Quercus (its modified date or size). Opening the same slides again is instant and doesn't download them again. The file's details are always checked live first, so you never get outdated text, and a file that has since been locked is not served. Due dates, announcements and grades are never cached.
+  - Stored in `~/.cache/quercus-mcp/` (on Windows, `C:Users<you>.cachequercus-mcp`). Set `QUERCUS_CACHE_DIR` to move it, or `QUERCUS_CACHE=off` to turn it off. Delete the folder to clear it.
 - **Safer downloads.** The token is only sent to your Quercus host. When Quercus redirects a download to its file storage host, the token is not sent there. Files over 50 MB are refused (change with `QUERCUS_MAX_FILE_MB`).
 - **Rate-limit retry.** Requests that Canvas throttles (`403 Rate Limit Exceeded` or `429`), server errors (5xx) and network errors are retried up to 4 times with backoff. `Retry-After` is honoured.
 - **Pagination.** List tools now read up to 10 pages (was 3) and say when results were cut off.
 - **Tests.** `npm test` runs the tools against a mock Quercus server and generated PDF, PPTX and DOCX files, plus a sample course Page.
 
-Planned: a local cache for extracted file text, and a `make_cards` tool that turns course text into Anki cloze cards.
+Planned: a `make_cards` tool that turns course text into Anki cloze cards.
 
 ## Security notes
 
@@ -126,6 +129,7 @@ Planned: a local cache for extracted file text, and a `make_cards` tool that tur
 - Check your school's policies on third-party tools before using this.
 - This is a personal, local tool. Do not run it as a hosted service for other students: Canvas requires OAuth, not personal tokens, for multi-user apps.
 - Set an expiry date when you create your token.
+- The cache folder holds text from your course files. It stays on your computer, but treat it like the files themselves.
 
 ## Development
 
@@ -142,6 +146,8 @@ Source is in `src/`:
 - `fileText.ts`: the `get_file_text` tool.
 - `pageText.ts`: the `get_page_text` tool.
 - `grades.ts`: `get_my_scores` and the grade and assignment tools.
+- `compact.ts`: the compact views of Quercus objects that the tools return.
+- `cache.ts`: the local cache for extracted file text.
 - `extract.ts`: text extraction for each file type.
 
 ## Disclaimer

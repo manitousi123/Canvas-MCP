@@ -1,7 +1,7 @@
 // End-to-end test: mock Quercus + mock storage host, driven through a real MCP stdio client.
 // Usage: node test/e2e.mjs <projectDir> <fixturesDir>  (run via `npm test`)
 import http from "node:http";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -11,6 +11,8 @@ const { Client } = await sdk("client/index.js");
 const { StdioClientTransport } = await sdk("client/stdio.js");
 
 const TOKEN = "test-token-123";
+const CACHE_DIR = join(fixtures, "cache");
+rmSync(CACHE_DIR, { recursive: true, force: true });
 const log = { apiAuth: [], storageAuth: [], rateLimited: 0, assignmentIncludes: [] };
 
 // Course 9: like MAT244 (totals hidden, one group, no weights). Course 8: weighted groups with a drop rule.
@@ -39,6 +41,41 @@ const gradeData = {
     { id: 32, name: "Lab 1", points_possible: 10, assignment_group_id: 22, submission: sub({ score: 9 }) },
     { id: 33, name: "Lab 2", points_possible: 10, assignment_group_id: 22, submission: sub({}) },
   ],
+  // Raw-ish Canvas objects with noise fields that the compact views must drop.
+  "/api/v1/courses": [
+    { id: 9, name: "MAT244 test", course_code: "MAT244", uuid: "U-U-I-D", term: { name: "Fall 2026" },
+      enrollments: [{ type: "student" }, { type: "student" }], hide_final_grades: true, calendar: { ics: "x" } },
+    { id: 8, name: "TA course", course_code: "TA course", term: { name: "Fall 2026" }, enrollments: [{ type: "ta" }] },
+  ],
+  "/api/v1/announcements": [
+    { id: 401, context_code: "course_9", title: "TT2 room change", posted_at: "2026-11-20T10:00:00Z",
+      author: { display_name: "Prof X", avatar_image_url: "https://img" }, message: "<p>Now in <b>IB 110</b>.</p>",
+      attachments: [{ id: 901, display_name: "rooms.pdf", url: "https://secret" }], read_state: "read", permissions: {} },
+  ],
+  "/api/v1/users/self/todo": [
+    { type: "submitting", course_id: 9, context_name: "MAT244 test", html_url: "https://q/a/15",
+      assignment: { id: 15, name: "TT2", due_at: "2026-12-05T04:59:00Z", points_possible: 42, secure_params: "JWT" } },
+  ],
+  "/api/v1/users/self/upcoming_events": [
+    { id: "assignment_15", title: "TT2", type: "assignment", context_code: "course_9", context_name: "MAT244 test",
+      assignment: { id: 15, due_at: "2026-12-05T04:59:00Z", points_possible: 42 }, html_url: "https://q/a/15" },
+    { id: 77, title: "Office hours", type: "event", context_code: "course_9", start_at: "2026-12-02T15:00:00Z",
+      end_at: "2026-12-02T16:00:00Z", location_name: "DH 2010", description: "<p>Bring questions</p>", all_day: false },
+  ],
+  "/api/v1/calendar_events": [
+    { id: "assignment_16", title: "Final review", type: "assignment", context_code: "course_9",
+      assignment: { id: 16, due_at: "2026-12-08T04:59:00Z", points_possible: 0 } },
+  ],
+  "/api/v1/courses/9/modules": [
+    { id: 1, name: "Week 11", state: "unlocked", items_count: 4, items_url: "x", items: [
+      { id: 1, title: "Slides.pdf", type: "File", content_id: 44, indent: 0, url: "https://q/api", html_url: "https://q" },
+      { id: 2, title: "Tutorial Activity Sheets", type: "Page", page_url: "tutorial-activity-sheets", indent: 2 },
+      { id: 3, title: "Crowdmark", type: "ExternalTool", content_id: 5, external_url: "https://app.crowdmark.com/" },
+      { id: 4, title: "TT2", type: "Assignment", content_id: 15 },
+    ] },
+    { id: 2, name: "Big module", items_count: 1 },
+  ],
+  "/api/v1/courses/9/modules/2/items": [{ id: 9, title: "Late notes.pdf", type: "File", content_id: 45 }],
   "/api/v1/users/self/enrollments": [
     { course_id: 9, type: "StudentEnrollment", grades: { html_url: "https://q/grades/1" } },
     { course_id: 8, type: "StudentEnrollment", grades: { html_url: "https://q/grades/2", current_score: 84, final_score: 70.6, current_grade: null } },
@@ -88,7 +125,7 @@ quercus = await listen((req, res) => {
     return res.end(JSON.stringify({
       id: Number(m[1]), display_name: f.filename, filename: f.filename, "content-type": f.ct, size: 1000,
       url: f.locked ? "" : `${base}/files/${m[1]}/download?download_frd=1&verifier=SECRET`,
-      modified_at: "2026-10-01T12:00:00Z", locked_for_user: !!f.locked,
+      modified_at: f.modified ?? "2026-10-01T12:00:00Z", locked_for_user: !!f.locked,
       lock_explanation: f.locked ? "This file is locked until Dec 1." : undefined,
     }));
   }
@@ -149,7 +186,12 @@ quercus = await listen((req, res) => {
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [join(projectDir, "dist/index.js")],
-  env: { ...process.env, QUERCUS_API_TOKEN: TOKEN, QUERCUS_BASE_URL: `http://127.0.0.1:${quercus.address().port}/api/v1` },
+  env: {
+    ...process.env,
+    QUERCUS_API_TOKEN: TOKEN,
+    QUERCUS_BASE_URL: `http://127.0.0.1:${quercus.address().port}/api/v1`,
+    QUERCUS_CACHE_DIR: CACHE_DIR,
+  },
 });
 const client = new Client({ name: "e2e", version: "0" });
 await client.connect(transport);
@@ -284,6 +326,59 @@ const allGrades = JSON.parse((await call("list_all_grades", {})).text);
 check("list_all_grades: visible totals kept, nulls and html_url dropped",
   allGrades[1].grades.current_score === 84 && !("current_grade" in allGrades[1].grades) && !("html_url" in allGrades[1].grades) &&
   typeof allGrades[0].grades === "string", JSON.stringify(allGrades));
+
+// ---------- Local cache ----------
+const downloads = () => log.storageAuth.length;
+check("Cache: entry written for the PDF", existsSync(join(CACHE_DIR, "files", "1.json")));
+let before = downloads();
+const hit = await call("get_file_text", { file_id: "1" });
+check("Cache: unchanged file served from cache, no download",
+  downloads() === before && /^Source: file checked on Quercus just now and unchanged since its text was extracted on \d{4}-\d\d-\d\d, so that text was reused from the local cache instead of downloading the file again\. It is identical to a fresh read\.$/m.test(hit.text) &&
+  hit.text.includes("The Calvin cycle fixes CO2"), hit.text.slice(0, 300));
+files[1].modified = "2026-11-15T09:00:00Z";
+before = downloads();
+const changed = await call("get_file_text", { file_id: "1" });
+check("Cache: changed modified_at re-downloads and re-extracts",
+  downloads() === before + 1 && !changed.text.includes("local cache") && changed.text.includes("modified 2026-11-15"), changed.text.slice(0, 300));
+before = downloads();
+const again = await call("get_file_text", { file_id: "1" });
+check("Cache: new version cached in turn", downloads() === before && again.text.includes("local cache"));
+files[1].locked = true;
+const nowLocked = await call("get_file_text", { file_id: "1" });
+check("Cache: lock checks still apply to cached files", nowLocked.isError && /locked for you/.test(nowLocked.text), nowLocked.text);
+files[1].locked = false;
+
+// ---------- Compact output ----------
+const lines = (t) => t.split("\n").filter((l) => l.startsWith("{"));
+const courses = await call("list_courses", {});
+check("Compact: list_courses keeps id/name/term, drops noise",
+  courses.text.includes('{"id":9,"name":"MAT244 test","course_code":"MAT244","term":"Fall 2026","course_total_hidden":true}') &&
+  courses.text.includes('{"id":8,"name":"TA course","term":"Fall 2026","roles":["ta"]}') && !/uuid|calendar/.test(courses.text), courses.text);
+const ann = await call("list_announcements", { course_ids: ["9"] });
+check("Compact: announcements as text with attachment file IDs",
+  lines(ann.text).length === 1 && ann.text.includes('"message":"Now in IB 110."') &&
+  ann.text.includes('"attachments":[{"file_id":901,"name":"rooms.pdf"}]') && ann.text.includes('"author":"Prof X"') &&
+  !/avatar|https:\/\/secret|read_state/.test(ann.text), ann.text);
+const todo = await call("list_todo", {});
+check("Compact: todo", todo.text.includes('"assignment":{"id":15,"name":"TT2","due_at":"2026-12-05T04:59:00Z","points_possible":42}') &&
+  !todo.text.includes("secure_params"), todo.text);
+const upcoming = await call("list_upcoming_events", {});
+check("Compact: upcoming assignments and events",
+  upcoming.text.includes('"type":"assignment","title":"TT2","course_id":9,"course":"MAT244 test","due_at":"2026-12-05T04:59:00Z","points_possible":42,"assignment_id":15') &&
+  upcoming.text.includes('"type":"event","title":"Office hours","course_id":9,"start_at":"2026-12-02T15:00:00Z"') &&
+  upcoming.text.includes('"location":"DH 2010","description":"Bring questions"'), upcoming.text);
+const cal = await call("list_calendar_events", { course_ids: ["9"], start_date: "2026-12-01", end_date: "2026-12-31" });
+check("Compact: calendar keeps zero points", cal.text.includes('"points_possible":0'), cal.text);
+const mods = await call("get_course_modules", { course_id: "9" });
+console.log("\n--- get_course_modules ---\n" + mods.text + "\n");
+check("Compact: module items carry the right ID per type",
+  mods.text.includes('{"title":"Slides.pdf","type":"File","file_id":44}') &&
+  mods.text.includes('{"title":"Tutorial Activity Sheets","type":"Page","page_url":"tutorial-activity-sheets","indent":2}') &&
+  mods.text.includes('{"title":"Crowdmark","type":"ExternalTool","external_url":"https://app.crowdmark.com/"}') &&
+  mods.text.includes('{"title":"TT2","type":"Assignment","assignment_id":15}') && !/html_url|api/.test(mods.text), mods.text);
+check("Compact: modules without inline items are fetched separately", mods.text.includes('"name":"Big module","items":[{"title":"Late notes.pdf","type":"File","file_id":45}]'), mods.text);
+const dl = await call("get_file_download_url", { file_id: "2" });
+check("Compact: get_file_download_url keeps url, drops nulls", /"url": "http:\/\/127\.0\.0\.1:\d+\/files\/2\/download/.test(dl.text) && !dl.text.includes("null"), dl.text);
 
 await client.close();
 quercus.close();
