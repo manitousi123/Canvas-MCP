@@ -23,6 +23,9 @@ Every Quercus tool is **read-only**. The server can't submit work, post, or chan
 
 ## Setup
 
+> **New to this?** Follow the step-by-step [setup guide](docs/SETUP.md): creating the token, installing,
+> connecting Claude Desktop, troubleshooting, and setting up Anki for flashcards. The short version is below.
+
 **Requirements:** Node.js 24 or newer (the PDF reader needs it), and Claude Code or Claude Desktop.
 
 **Optional, for flashcards:** the [Anki](https://apps.ankiweb.net) desktop app. To add cards without importing a file, also install the [AnkiConnect](https://ankiweb.net/shared/info/2055492159) add-on (in Anki: **Tools → Add-ons → Get Add-ons**, code `2055492159`, then restart Anki) and keep Anki open while Claude adds cards.
@@ -138,7 +141,7 @@ The server also offers a **`make_flashcards` prompt** (optional course and topic
 
 ## Security notes
 
-- Keep your token out of git. `.env` is already in `.gitignore`. Copy `.env.example` to `.env` if you'd rather keep your token in a file.
+- Keep your token out of git. `.env` is already in `.gitignore`. If you'd rather keep your token in a file than in Claude's config, copy `.env.example` to `.env` and start the server with `node --env-file=/absolute/path/to/.env dist/index.js` (the server doesn't read `.env` on its own; see the [setup guide](docs/SETUP.md)).
 - If a token leaks, delete it under **Approved Integrations** in Quercus and create a new one.
 - Check your school's policies on third-party tools before using this.
 - This is a personal, local tool. Do not run it as a hosted service for other students: Canvas requires OAuth, not personal tokens, for multi-user apps.
