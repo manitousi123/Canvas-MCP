@@ -50,6 +50,9 @@ This is a **local, personal-use tool** using a personal access token.
 | `test/make-fixtures.mjs` | Generates small PDF/PPTX/DOCX test files |
 | `test/e2e.mjs` | Mock Quercus + mock storage host + mock AnkiConnect, driven through a real MCP stdio client (82 checks) |
 
+- `docs/SETUP.md` is the step-by-step user guide (token, install, Claude Desktop/Code config, troubleshooting,
+  Anki, settings reference), written to become a user-friendly tutorial. Keep it in step with the tools and env
+  vars. The server does not load `.env` itself; the guide uses `node --env-file=…` for that (checked 2026-12-02).
 - `npm run build`, `npm test` (builds, generates fixtures into `test/.fixtures/`, runs e2e).
 - **Requires Node 24** because unpdf 2.x does. The README says so.
 - Dependencies are pinned to exact versions that were at least two weeks old when added. Keep that rule when
@@ -225,9 +228,18 @@ not yet tried with real Anki; the code highlighter was checked in a browser):
 
 ## Smaller follow-ups
 
-- `npm audit` flags advisories in `@modelcontextprotocol/sdk` and its HTTP dependencies. They are inherited
-  from upstream and affect HTTP transports, which this stdio-only server does not use; `npm audit fix` can
-  clear them.
+- **`npm audit` (done 2026-12-02, 10 findings → 2):** `@modelcontextprotocol/sdk` pinned to 1.32.2 (was
+  `^1.12.0`, locked at 1.30.0), `fast-xml-parser` 5.12.0 → 5.12.1, and `npm audit fix` updated body-parser,
+  fast-uri and qs. `audit fix` picked versions under two weeks old for four transitive packages, so
+  `package.json` `overrides` pin each to the newest fixed version that was ≥ 2 weeks old: `@hono/node-server`
+  2.1.9, `hono` 4.13.19, `ip-address` 10.7.6. Remaining:
+  - `cross-spawn` held at 7.0.6 (critical: command injection when spawning Windows batch files). The fix 7.1.0
+    came out 2026-11-28 in a burst of eight releases in two days. Only the SDK's stdio *client* uses it (this
+    server never spawns anything; the tests spawn `node`). **After 2026-12-12**, set the override to the
+    then-newest 7.1.x that is ≥ 2 weeks old.
+  - `zod` 3.x (high: memory exhaustion on oversized collections). The fix is zod 4, a major upgrade; inputs only
+    come from the local Claude client over stdio. Migrate deliberately, checking the SDK's zod 4 support.
+  - Drop an override once the SDK's own dependency range already resolves to a version that is old enough.
 - If some Canvas `url` for a file is not on the Quercus host, `downloadFile` refuses it. Revisit only if that
   happens in practice.
 - Still worth watching: a course whose Pages tab is hidden, and content in other item types (Assignments,
