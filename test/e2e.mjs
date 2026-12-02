@@ -183,6 +183,30 @@ quercus = await listen((req, res) => {
   res.writeHead(404).end("{}");
 });
 
+
+// Mock AnkiConnect (Anki's add-on API). The collection already holds one note, to test duplicate skipping.
+const ANKI_DIR = join(fixtures, "anki");
+rmSync(ANKI_DIR, { recursive: true, force: true });
+const anki = { requests: [], notes: ["Already here {{c1::old}}."], hasCloze: true };
+const ankiServer = await listen((req, res) => {
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", () => {
+    const r = JSON.parse(body);
+    anki.requests.push({ ...r, host: req.headers.host });
+    const reply = (result, error = null) => res.end(JSON.stringify({ result, error }));
+    const p = r.params ?? {};
+    switch (r.action) {
+      case "version": return reply(6);
+      case "modelFieldNames": return anki.hasCloze ? reply(["Text", "Extra"]) : reply(null, "model was not found: Cloze");
+      case "createDeck": return reply(1);
+      case "canAddNotes": return reply(p.notes.map((n) => !anki.notes.includes(n.fields.Text)));
+      case "addNotes": return reply(p.notes.map((n) => (anki.notes.push(n.fields.Text), anki.notes.length)));
+      default: return reply(null, "unsupported action");
+    }
+  });
+});
+
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [join(projectDir, "dist/index.js")],
@@ -191,6 +215,9 @@ const transport = new StdioClientTransport({
     QUERCUS_API_TOKEN: TOKEN,
     QUERCUS_BASE_URL: `http://127.0.0.1:${quercus.address().port}/api/v1`,
     QUERCUS_CACHE_DIR: CACHE_DIR,
+    QUERCUS_ANKI_CONNECT_PORT: String(ankiServer.address().port),
+    QUERCUS_ANKI_CONNECT_KEY: "anki-key",
+    QUERCUS_ANKI_DIR: ANKI_DIR,
   },
 });
 const client = new Client({ name: "e2e", version: "0" });
@@ -208,8 +235,8 @@ const call = async (name, args) => {
 
 const tools = (await client.listTools()).tools.map((t) => t.name);
 check(
-  "get_file_text, get_page_text and get_my_scores are registered (14 tools)",
-  ["get_file_text", "get_page_text", "get_my_scores"].every((t) => tools.includes(t)) && tools.length === 14,
+  "get_file_text, get_page_text, get_my_scores and add_anki_cards are registered (15 tools)",
+  ["get_file_text", "get_page_text", "get_my_scores", "add_anki_cards"].every((t) => tools.includes(t)) && tools.length === 15,
   tools.join(",")
 );
 
@@ -379,6 +406,70 @@ check("Compact: module items carry the right ID per type",
 check("Compact: modules without inline items are fetched separately", mods.text.includes('"name":"Big module","items":[{"title":"Late notes.pdf","type":"File","file_id":45}]'), mods.text);
 const dl = await call("get_file_download_url", { file_id: "2" });
 check("Compact: get_file_download_url keeps url, drops nulls", /"url": "http:\/\/127\.0\.0\.1:\d+\/files\/2\/download/.test(dl.text) && !dl.text.includes("null"), dl.text);
+
+// ---- add_anki_cards
+const ankiCards = [
+  { text: "y' = f(x)g(y) is {{c1::separable::which type?}}.", extra: "Variables split." },
+  { text: "Already here {{c1::old}}." },
+  { text: "A {{c1::Strategy}} swaps an {{c2::algorithm}}.\nAt run time.", extra: "a || b" },
+];
+const viaConnect = await call("add_anki_cards", { deck: "MAT244 - Week 7", cards: ankiCards, tags: ["MAT244", "week 7"] });
+const added = anki.requests.find((r) => r.action === "addNotes");
+check("Anki: added through AnkiConnect, duplicate skipped",
+  !viaConnect.isError && viaConnect.text.includes('Added 2 of 3 notes to deck "MAT244 - Week 7"') &&
+  viaConnect.text.includes("(3 cards)") && viaConnect.text.includes("duplicates already in the deck (or empty): card 2."),
+  viaConnect.text);
+check("Anki: Cloze note with Text/Extra, deck created, tags cleaned, newline → <br>, key sent",
+  anki.requests.some((r) => r.action === "createDeck" && r.params.deck === "MAT244 - Week 7") &&
+  added?.params.notes.length === 2 && added.params.notes[0].modelName === "Cloze" &&
+  added.params.notes[1].fields.Text === "A {{c1::Strategy}} swaps an {{c2::algorithm}}.<br>At run time." &&
+  added.params.notes[1].fields.Extra === "a || b" &&
+  JSON.stringify(added.params.notes[0].tags) === '["quercus-mcp","MAT244","week_7"]' &&
+  anki.requests.every((r) => r.key === "anki-key" && r.host.startsWith("127.0.0.1:") && r.version === 6),
+  JSON.stringify(added));
+
+const ankiBefore = anki.requests.length;
+const invalid = await call("add_anki_cards", { deck: "X", cards: [
+  { text: "No deletion here." }, { text: "Open {{c1::x and never closed." }, { text: "{{c1::\frac{1}{2}}}}" },
+  { text: "Twice {{c1::a}}." }, { text: "Twice {{c1::a}}." },
+] });
+check("Anki: invalid cards rejected with reasons, nothing sent to Anki",
+  invalid.isError && /No cards were added/.test(invalid.text) && invalid.text.includes("card 1: no cloze deletion") &&
+  invalid.text.includes('card 2: 1 "{{cN::" but 0 "}}"') && invalid.text.includes('card 3: "{{{" or "}}}"') &&
+  invalid.text.includes("card 5: same text as card 4") && anki.requests.length === ankiBefore,
+  invalid.text);
+
+anki.hasCloze = false;
+const noModel = await call("add_anki_cards", { deck: "MAT244 - Week 7", cards: [{ text: "New {{c1::card}}.", extra: "" }] });
+anki.hasCloze = true;
+const firstFile = join(ANKI_DIR, "mat244_week_7_anki.txt");
+check("Anki: missing Cloze note type falls back to a file",
+  !noModel.isError && /Could not add the cards directly: AnkiConnect: model was not found: Cloze/.test(noModel.text) &&
+  noModel.text.includes(firstFile) && existsSync(firstFile),
+  noModel.text);
+
+const asFile = await call("add_anki_cards", { deck: "MAT244 - Week 7", cards: ankiCards, delivery: "file" });
+const secondFile = join(ANKI_DIR, "mat244_week_7_anki_2.txt");
+const fileLines = existsSync(secondFile) ? readFileSync(secondFile, "utf8").split("\n") : [];
+check("Anki: delivery=file writes a new file without overwriting, no AnkiConnect call",
+  asFile.text.startsWith("Wrote an import file.") && asFile.text.includes(secondFile) && !asFile.text.includes("AnkiConnect add-on"),
+  asFile.text);
+check("Anki: file header sets separator, HTML, note type, deck and tags",
+  fileLines.slice(0, 5).join("\n") === "#separator:pipe\n#html:true\n#notetype:Cloze\n#deck:MAT244 - Week 7\n#tags:quercus-mcp",
+  fileLines.slice(0, 5).join("\n"));
+check("Anki: one note per line, exactly one separator, pipes in content escaped",
+  fileLines.length === 9 && fileLines[8] === "" &&
+  fileLines.slice(5, 8).every((l) => l.split("|").length === 2) &&
+  fileLines[7] === "A {{c1::Strategy}} swaps an {{c2::algorithm}}.<br>At run time.|a &#124;&#124; b" &&
+  fileLines[6] === "Already here {{c1::old}}.|",
+  fileLines.join("\n"));
+
+await new Promise((r) => ankiServer.close(r));
+const down = await call("add_anki_cards", { deck: "STA260", cards: [{ text: "A 95% CI {{c1::covers::what?}} the mean 95% of the time." }] });
+check("Anki: Anki not running → file plus AnkiConnect install hint",
+  !down.isError && /Anki is not reachable through AnkiConnect \(nothing is listening on its port\)/.test(down.text) &&
+  down.text.includes(join(ANKI_DIR, "sta260_anki.txt")) && down.text.includes("2055492159"),
+  down.text);
 
 await client.close();
 quercus.close();

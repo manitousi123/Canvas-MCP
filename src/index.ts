@@ -16,10 +16,11 @@ import {
 import { registerFileTextTool } from "./fileText.js";
 import { registerPageTextTool } from "./pageText.js";
 import { registerGradeTools } from "./grades.js";
+import { registerAnkiTool } from "./anki.js";
 
 const server = new McpServer({
   name: "quercus",
-  version: "1.4.0",
+  version: "1.5.0",
 });
 
 server.registerTool(
@@ -204,6 +205,7 @@ server.registerTool(
 registerFileTextTool(server);
 registerPageTextTool(server);
 registerGradeTools(server);
+registerAnkiTool(server);
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
