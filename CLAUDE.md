@@ -44,9 +44,11 @@ This is a **local, personal-use tool** using a personal access token.
 | `src/cache.ts` | Local cache of extracted file text, keyed on file id + `modified_at` + size + `EXTRACTOR_VERSION` |
 | `src/pageText.ts` | `get_page_text` tool; `collectLinks()` sorts page links into files, pages and other links |
 | `src/extract.ts` | Text extraction: PDF (unpdf), PPTX (jszip + fast-xml-parser), DOCX (mammoth), HTML (`htmlToText`, keeps equation-editor LaTeX), plain text |
+| `src/flashcards.ts` | `FLASHCARD_GUIDE` (card-writing rules), `get_flashcard_guide` tool, `make_flashcards` prompt |
+| `src/anki.ts` | `add_anki_cards` tool: validates cloze cards, adds them through AnkiConnect (127.0.0.1 only) with matching and a post-add check, else writes an import `.txt` |
+| `src/ankiNoteType.ts` | The "Cloze (quercus-mcp)" note type: templates, multi-language code highlighter, CSS, `NOTE_TYPE_VERSION` |
 | `test/make-fixtures.mjs` | Generates small PDF/PPTX/DOCX test files |
-| `src/anki.ts` | `add_anki_cards` tool: validates cloze cards, adds them through AnkiConnect (127.0.0.1 only), else writes an import `.txt` |
-| `test/e2e.mjs` | Mock Quercus + mock storage host + mock AnkiConnect, driven through a real MCP stdio client (72 checks) |
+| `test/e2e.mjs` | Mock Quercus + mock storage host + mock AnkiConnect, driven through a real MCP stdio client (82 checks) |
 
 - `npm run build`, `npm test` (builds, generates fixtures into `test/.fixtures/`, runs e2e).
 - **Requires Node 24** because unpdf 2.x does. The README says so.
@@ -132,27 +134,49 @@ checked live):
 - Page text is **not** cached: reading a page needs the same API call as checking its `updated_at`, so a cache
   would save nothing.
 
-Anki cards (version 1.5.0, branch `feat/anki-cards`; mock-tested only, not yet tried with real Anki):
+Anki cards (1.5.0 pushed by Mani as `1bb181b` on `feat/anki-cards`; 1.6.0 adds the skills. Mock-tested only,
+not yet tried with real Anki; the code highlighter was checked in a browser):
 
-- **Design decided on 2026-12-02:** Claude writes the cards (following the `anki-flashcards` skill); the server
-  only delivers them. This replaces the original `make_cards(text)` idea. The tool lives in this server (not a
-  separate Anki server) so one setup covers both. It is what lets a **Claude Desktop chat** create cards: the
-  chat can't write files or reach `localhost` itself, but this local server can. claude.ai web/mobile can't
-  reach a local stdio server at all.
-- **`add_anki_cards(deck, cards[{text, extra}], tags?, delivery?)`** (`src/anki.ts`). Cloze note type, fields
-  Text/Extra, HTML, matching the skill's `Text|Extra` format.
+- **Design decided on 2026-12-02:** Claude writes the cards; the server validates and delivers them. This
+  replaces the original `make_cards(text)` idea. The tool lives in this server (not a separate Anki server) so
+  one setup covers both. It is what lets a **Claude Desktop chat** create cards: the chat can't write files or
+  reach `localhost` itself, but this local server can. claude.ai web/mobile can't reach a local stdio server.
+- **Mani's two skills are built in (1.6.0)**, generalized for any user. Sources: his `anki-flashcards-create`
+  and `anki-flashcards-import` skills (not in the repo; they hold personal details).
+  - Creation skill → `FLASHCARD_GUIDE` in `src/flashcards.ts`, served by **`get_flashcard_guide`** (a tool, so
+    it costs no context until cards are made and works in every client), pointed to by the server
+    `instructions`, `add_anki_cards`' description and the **`make_flashcards`** prompt. Left out as personal:
+    his name, his courses as fixed choices, per-midterm/per-week card budgets (now "10-20 per lecture, 30-40
+    per test unless the user says"), his study-session workflow and M/E/A triage, the hand-off to a Claude
+    Code import session, the .txt/awk/SendUserFile delivery, the "don't save to memory" rule. Added: review the
+    set before adding, finding material with the Quercus tools, how to handle edits to cards already in Anki.
+  - Import skill → code in `src/anki.ts` / `src/ankiNoteType.ts`. Left out as personal: deck names from his
+    file names, his known deck counts, "ask Mani", deck-option and sync notes, the `--restore` script.
+- **`add_anki_cards(deck, cards[{text, extra}], tags?, update_extra?, delivery?)`** (`src/anki.ts`).
   - `auto` (default): AnkiConnect at `127.0.0.1` only (port from `QUERCUS_ANKI_CONNECT_PORT`, default 8765;
-    optional `QUERCUS_ANKI_CONNECT_KEY`). Checks `version` ≥ 6 and that the `Cloze` model has Text/Extra, creates
-    the deck, uses `canAddNotes` to skip duplicates in the deck, then `addNotes`.
+    optional `QUERCUS_ANKI_CONNECT_KEY`). Checks `version` ≥ 6; creates the note type **"Cloze (quercus-mcp)"**
+    (fields Text / Back Extra, `isCloze`) or updates it when its templates lack the current
+    `<!-- quercus-mcp note type vN -->` marker; creates the deck; finds the deck's notes (`"deck:X" -"deck:X::*"`,
+    any note type) and matches by exact first-field text: unchanged → skipped, Extra differs → reported, or
+    updated with `update_extra`. Then `addNotes`, then `findCards nid:…` + `cardsInfo` to check the card count
+    and that no `{{c` is left unrendered.
+  - **Field name bug fixed in 1.6.0:** Anki's Cloze second field is `Back Extra`, not `Extra`; 1.5.0 required
+    `Extra`, so real Anki would always have fallen back to the file. Field names now come from the note type.
+  - The user's own `Cloze` note type is never changed (Mani's import skill edits it; this tool doesn't).
+  - `<anki-mathjax>` is converted to `\(…\)` / `\[…\]` in the fields: Anki's reviewer doesn't render that
+    editor-only tag (found by the import skill). So no math script is needed in the template.
+  - Highlighter (`ankiNoteType.ts`): Java, Python, C, C++, JavaScript, TypeScript, SQL, R; skips code holding
+    a `.cloze` blank; plain `<code>` untouched; light/dark CSS. Templates must never contain `{{` except field
+    references. Bump `NOTE_TYPE_VERSION` when templates or CSS change.
   - If AnkiConnect is unreachable or refuses before anything is added → writes a `.txt` with Anki file headers
     (`#separator:pipe`, `#html:true`, `#notetype:Cloze`, `#deck:`, `#tags:`; needs Anki 2.1.55+) to
-    `~/Documents/quercus-mcp/anki/` (`QUERCUS_ANKI_DIR`), never overwriting (`_2`, `_3`). Raw `|` in content
-    becomes `&#124;` in the file. If `addNotes` itself fails, no file is written (notes may be half-added).
+    `~/Documents/quercus-mcp/anki/` (`QUERCUS_ANKI_DIR`), never overwriting (`_2`, `_3`). Uses the standard
+    Cloze note type, so code is not coloured there. Raw `|` becomes `&#124;`. If `addNotes` itself fails, no
+    file is written; calling again is safe because existing notes are matched.
   - `delivery: "file"` always writes the file.
   - Validation rejects the whole call (nothing sent) for: no `{{cN::`, unbalanced `{{cN::`/`}}`, `{{{`/`}}}`,
-    the same text twice. Newlines become `<br>`. Every note gets tag `quercus-mcp`; spaces in tags become `_`.
-  - **Not done:** the skill says Claude Code applies syntax highlighting to `<code class="language-…">`; this
-    tool passes code HTML through unchanged, so code shows unhighlighted.
+    `::` inside a deletion's answer, the same text twice. Newlines become `<br>`. Every note gets tag
+    `quercus-mcp`; spaces in tags become `_`.
 
 ## Live test findings (2026-11-30, MAT244)
 
@@ -189,10 +213,12 @@ Anki cards (version 1.5.0, branch `feat/anki-cards`; mock-tested only, not yet t
 1. **Finish the live check of 1.4.0**: after a restart, ask for a file Claude has read before and confirm it
    explains the cache correctly with the new `Source:` line. Also check announcements and upcoming events read
    well; the upcoming-events shape for assignments was written from the Canvas docs, not real data.
-2. **Live check of `add_anki_cards`** (1.5.0): with Anki open and AnkiConnect installed, ask a Claude Desktop
-   chat for a few cards and confirm they land in the deck (cloze renders, `<anki-mathjax>` renders, Extra on the
-   back). Then close Anki, repeat, and import the `.txt` with File → Import to confirm the headers need no
-   settings. Then merge `feat/anki-cards` by PR. Possible extra: syntax highlighting for code cards.
+2. **Live check of the flashcard tools** (1.6.0): restart Claude Desktop, open Anki with AnkiConnect, and use
+   the `make_flashcards` prompt on a small topic. Confirm Claude reads `get_flashcard_guide`, shows the set
+   first, and that the cards land in the deck with the "Cloze (quercus-mcp)" note type: blanks, math (`\(…\)`),
+   coloured code, Back Extra on the back, and the "Checked in Anki" line. Send the same set again (nothing
+   added). Then close Anki, repeat, and import the `.txt` with File → Import to confirm the headers need no
+   settings. Then merge `feat/anki-cards` by PR.
 3. **OCR for scanned slides** (deferred until a scanned deck shows up). Preferred: render low-text pages to
    images (e.g. `@napi-rs/canvas`) and return them as image content for Claude to read. Alternative:
    `tesseract.js` locally (offline, plain text, weaker on math and diagrams).

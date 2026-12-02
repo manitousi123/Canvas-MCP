@@ -13,6 +13,7 @@ Ask Claude things like:
 - "What's my current grade in CIV100?"
 - "Find the lecture slides for week 3 in my calculus course."
 - "Read the week 3 slides and summarize the key definitions."
+- "Make Anki flashcards from this week's MAT188 lecture notes."
 
 ## How it works
 
@@ -95,7 +96,10 @@ Set `QUERCUS_BASE_URL` to your school's Canvas API, for example `https://yoursch
 | `get_course_modules` | A course's modules and their items, each with the ID needed to read it |
 | `get_file_text` | Text of a course file (PDF, PPTX, DOCX, HTML, plain text), split into numbered pages or slides *(added in this fork)* |
 | `get_page_text` | Text of a course Page (tutorial sheets, lecture-notes pages), with maths as LaTeX and a list of the files it links to *(added in this fork)* |
+| `get_flashcard_guide` | The rules Claude follows to write fast, well-made flashcards *(added in this fork)* |
 | `add_anki_cards` | Puts cloze flashcards that Claude wrote into Anki, or into a file Anki imports *(added in this fork)* |
+
+The server also offers a **`make_flashcards` prompt** (optional course and topic). In Claude Desktop it is in the **+** menu under the server's name; in Claude Code type `/mcp__quercus__make_flashcards`.
 
 ## What this fork adds
 
@@ -121,13 +125,16 @@ Set `QUERCUS_BASE_URL` to your school's Canvas API, for example `https://yoursch
 - **Safer downloads.** The token is only sent to your Quercus host. When Quercus redirects a download to its file storage host, the token is not sent there. Files over 50 MB are refused (change with `QUERCUS_MAX_FILE_MB`).
 - **Rate-limit retry.** Requests that Canvas throttles (`403 Rate Limit Exceeded` or `429`), server errors (5xx) and network errors are retried up to 4 times with backoff. `Retry-After` is honoured.
 - **Pagination.** List tools now read up to 10 pages (was 3) and say when results were cut off.
-- **`add_anki_cards` tool.** Claude writes cloze flashcards from your course material (`{{c1::answer}}` deletions, with an optional one-line reason on the back), and this tool puts them into Anki. It works in Claude Desktop chats as well as Claude Code, because the server runs on your computer.
-  - **Anki open with AnkiConnect:** the notes are added straight into the deck you name (Cloze note type, fields Text and Extra). Cards already in that deck are skipped and listed.
-  - **Otherwise:** the tool writes a `.txt` file and gives its path. In Anki, choose **File → Import** and pick the file. Its header lines already set the note type, deck, separator and HTML, so no settings need changing.
+- **Flashcards.** Ask Claude for flashcards on a topic. It reads the material from Quercus, writes cloze cards, shows them to you for changes, and then puts them into Anki. It works in Claude Desktop chats as well as Claude Code, because the server runs on your computer.
+  - **`get_flashcard_guide`** gives Claude the card-writing rules, so every user gets the same quality without installing anything else. Every card must be doable in your head in about 20 seconds: one short sentence, one hidden word or phrase, one step of thinking. The guide has a menu of card shapes (name it, verdict, predict the output, spot the bug, sequence, both directions, …), advice per subject (programming, statistics, math, proofs), and the exact card format. Claude only reads it when making cards, so it costs nothing in other conversations.
+  - **`add_anki_cards`, Anki open with AnkiConnect:** the notes are added straight into the deck Claude names. They use a note type of their own, **Cloze (quercus-mcp)**, which the tool creates on first use: a Cloze note type that colours code (Java, Python, C, C++, JavaScript, TypeScript, SQL, R) in light and dark mode, offline and on mobile. Your own Cloze note type is never changed. After adding, the tool checks in Anki that the expected number of cards was made and that every blank rendered.
+  - **Sending a set again** adds only the new cards: notes are matched to the deck's existing notes by their exact text. If only the reason on the back changed, Claude can update it in place (`update_extra`). If a card's text changed, it is added as a new note and Claude tells you the old one is still in the deck.
+  - **Without AnkiConnect:** the tool writes a `.txt` file and gives its path. In Anki, choose **File → Import** and pick the file. Its header lines already set the note type (Anki's standard Cloze), deck, separator and HTML, so no settings need changing. Code in imported cards is not coloured.
   - Files go to `~/Documents/quercus-mcp/anki/` (set `QUERCUS_ANKI_DIR` to move them) and are never overwritten: a second file for the same deck gets `_2`, `_3`, and so on.
+  - Math is stored as `\( … \)`, which Anki renders everywhere (the editor's `<anki-mathjax>` tag is converted, because Anki's reviewer doesn't show it).
   - Every note is tagged `quercus-mcp`, plus any tags Claude adds (for example the course code), so a set is easy to find or delete later.
-  - Cards with a broken cloze (no deletion, unmatched braces, `}}}`) or the same text twice are rejected before anything is added, with the card numbers to fix.
-- **Tests.** `npm test` runs the tools against a mock Quercus server and generated PDF, PPTX and DOCX files, plus a sample course Page, and runs `add_anki_cards` against a mock AnkiConnect.
+  - Cards with a broken cloze (no deletion, unmatched braces, `}}}`, `::` inside an answer) or the same text twice are rejected before anything is added, with the card numbers to fix.
+- **Tests.** `npm test` runs the tools against a mock Quercus server and generated PDF, PPTX and DOCX files, plus a sample course Page, and runs the flashcard tools against a mock AnkiConnect.
 
 ## Security notes
 
@@ -156,7 +163,9 @@ Source is in `src/`:
 - `grades.ts`: `get_my_scores` and the grade and assignment tools.
 - `compact.ts`: the compact views of Quercus objects that the tools return.
 - `cache.ts`: the local cache for extracted file text.
+- `flashcards.ts`: the card-writing guide (`get_flashcard_guide`) and the `make_flashcards` prompt.
 - `anki.ts`: the `add_anki_cards` tool (AnkiConnect, with an import file as fallback).
+- `ankiNoteType.ts`: the "Cloze (quercus-mcp)" note type: templates, code highlighter and styling.
 - `extract.ts`: text extraction for each file type.
 
 ## Disclaimer

@@ -1,6 +1,6 @@
 {
   "name": "quercus-mcp",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "MCP server connecting Claude to University of Toronto's Quercus (Canvas LMS), with course-file text extraction and Anki card export",
   "type": "module",
   "main": "dist/index.js",
