@@ -183,6 +183,77 @@ quercus = await listen((req, res) => {
   res.writeHead(404).end("{}");
 });
 
+
+// Mock AnkiConnect (Anki's add-on API). The deck already holds one note, and its subdeck another, to test
+// matching against existing notes.
+const ANKI_DIR = join(fixtures, "anki");
+rmSync(ANKI_DIR, { recursive: true, force: true });
+const DECK = "BIO130 - Week 3";
+const anki = {
+  requests: [],
+  models: { Cloze: { fields: ["Text", "Back Extra"], templates: { "Cloze": { Front: "{{cloze:Text}}", Back: "x" } } } },
+  notes: [
+    { id: 1, deck: DECK, model: "Cloze", fields: { Text: "Already here {{c1::old}}.", "Back Extra": "Old reason." } },
+    { id: 2, deck: `${DECK}::Extra`, model: "Cloze", fields: { Text: "In a subdeck {{c1::x}}.", "Back Extra": "" } },
+  ],
+  nextId: 100,
+  failCreateModel: false,
+  breakRender: false,
+};
+const clozeNums = (text) => [...new Set([...text.matchAll(/\{\{c(\d+(?:,\d+)*)::/g)].flatMap((m) => m[1].split(",")))];
+const cardsOf = (note) => clozeNums(note.fields[Object.keys(note.fields)[0]]).map((num) => ({ cardId: note.id * 10 + Number(num), note: note.id, num }));
+const render = (text, num) =>
+  anki.breakRender ? text : text.replace(/\{\{c(\d+(?:,\d+)*)::([\s\S]*?)(?:::([\s\S]*?))?\}\}/g, (_, nums, ans, hint) =>
+    nums.split(",").includes(num) ? `<span class="cloze">[${hint ?? "..."}]</span>` : ans);
+const ankiServer = await listen((req, res) => {
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", () => {
+    const r = JSON.parse(body);
+    anki.requests.push({ ...r, host: req.headers.host });
+    const reply = (result, error = null) => res.end(JSON.stringify({ result, error }));
+    const p = r.params ?? {};
+    switch (r.action) {
+      case "version": return reply(6);
+      case "modelNames": return reply(Object.keys(anki.models));
+      case "createModel":
+        if (anki.failCreateModel) return reply(null, "collection is not available");
+        anki.models[p.modelName] = { fields: p.inOrderFields, css: p.css, isCloze: p.isCloze,
+          templates: Object.fromEntries(p.cardTemplates.map((t) => [t.Name, { Front: t.Front, Back: t.Back }])) };
+        return reply({});
+      case "modelTemplates": return reply(anki.models[p.modelName].templates);
+      case "updateModelTemplates": anki.models[p.model.name].templates = p.model.templates; return reply(null);
+      case "updateModelStyling": anki.models[p.model.name].css = p.model.css; return reply(null);
+      case "modelFieldNames": return reply(anki.models[p.modelName]?.fields ?? null);
+      case "createDeck": return reply(1);
+      case "findNotes": {
+        const deck = p.query.match(/^"deck:((?:\\.|[^"\\])*)"/)[1].replace(/\\(.)/g, "$1");
+        return reply(anki.notes.filter((n) => n.deck === deck).map((n) => n.id));
+      }
+      case "notesInfo":
+        return reply(p.notes.map((id) => anki.notes.find((n) => n.id === id)).map((n) => ({ noteId: n.id, modelName: n.model,
+          fields: Object.fromEntries(Object.entries(n.fields).map(([k, v], order) => [k, { value: v, order }])) })));
+      case "addNotes":
+        return reply(p.notes.map((n) => {
+          const id = anki.nextId++;
+          anki.notes.push({ id, deck: n.deckName, model: n.modelName, fields: n.fields, tags: n.tags });
+          return id;
+        }));
+      case "updateNoteFields": Object.assign(anki.notes.find((n) => n.id === p.note.id).fields, p.note.fields); return reply(null);
+      case "findCards": {
+        const ids = p.query.replace(/^nid:/, "").split(",").map(Number);
+        return reply(anki.notes.filter((n) => ids.includes(n.id)).flatMap(cardsOf).map((c) => c.cardId));
+      }
+      case "cardsInfo":
+        return reply(anki.notes.flatMap(cardsOf).filter((c) => p.cards.includes(c.cardId)).map((c) => {
+          const text = Object.values(anki.notes.find((n) => n.id === c.note).fields)[0];
+          return { cardId: c.cardId, note: c.note, question: render(text, c.num), answer: render(text, c.num) };
+        }));
+      default: return reply(null, "unsupported action");
+    }
+  });
+});
+
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [join(projectDir, "dist/index.js")],
@@ -191,6 +262,9 @@ const transport = new StdioClientTransport({
     QUERCUS_API_TOKEN: TOKEN,
     QUERCUS_BASE_URL: `http://127.0.0.1:${quercus.address().port}/api/v1`,
     QUERCUS_CACHE_DIR: CACHE_DIR,
+    QUERCUS_ANKI_CONNECT_PORT: String(ankiServer.address().port),
+    QUERCUS_ANKI_CONNECT_KEY: "anki-key",
+    QUERCUS_ANKI_DIR: ANKI_DIR,
   },
 });
 const client = new Client({ name: "e2e", version: "0" });
@@ -208,8 +282,8 @@ const call = async (name, args) => {
 
 const tools = (await client.listTools()).tools.map((t) => t.name);
 check(
-  "get_file_text, get_page_text and get_my_scores are registered (14 tools)",
-  ["get_file_text", "get_page_text", "get_my_scores"].every((t) => tools.includes(t)) && tools.length === 14,
+  "get_file_text, get_page_text, get_my_scores, add_anki_cards and get_flashcard_guide are registered (16 tools)",
+  ["get_file_text", "get_page_text", "get_my_scores", "add_anki_cards", "get_flashcard_guide"].every((t) => tools.includes(t)) && tools.length === 16,
   tools.join(",")
 );
 
@@ -379,6 +453,127 @@ check("Compact: module items carry the right ID per type",
 check("Compact: modules without inline items are fetched separately", mods.text.includes('"name":"Big module","items":[{"title":"Late notes.pdf","type":"File","file_id":45}]'), mods.text);
 const dl = await call("get_file_download_url", { file_id: "2" });
 check("Compact: get_file_download_url keeps url, drops nulls", /"url": "http:\/\/127\.0\.0\.1:\d+\/files\/2\/download/.test(dl.text) && !dl.text.includes("null"), dl.text);
+
+// ---- flashcard guide and prompt
+check("Server instructions point to the flashcard guide", /get_flashcard_guide/.test(client.getInstructions() ?? ""), client.getInstructions());
+const guide = await call("get_flashcard_guide", {});
+check("Guide: rules present, nothing personal, backticks unescaped",
+  !guide.isError && guide.text.includes("## The friction rule") && guide.text.includes("{{c1::answer::hint}}") &&
+  guide.text.includes("`\\( ... \\)`") && !guide.text.includes("\\`") &&
+  !/Mani|MAT244|CSC207|STA260|CSC236|Claude Code/.test(guide.text),
+  guide.text.slice(0, 300));
+const prompts = (await client.listPrompts()).prompts.map((p) => p.name);
+const prompt = await client.getPrompt({ name: "make_flashcards", arguments: { course: "BIO130", topic: "Week 3" } });
+const promptText = prompt.messages[0].content.text;
+check("Prompt: make_flashcards asks for the guide, Quercus tools and a review first",
+  prompts.includes("make_flashcards") && promptText.startsWith("Make Anki flashcards for Week 3 in BIO130.") &&
+  /get_flashcard_guide/.test(promptText) && /Show me the cards before adding them/.test(promptText),
+  promptText);
+
+// ---- add_anki_cards through AnkiConnect
+const ankiCards = [
+  { text: "y' = f(x)g(y) is {{c1::separable::which type?}}.", extra: "Variables split." },
+  { text: "Already here {{c1::old}}.", extra: "Old reason." },
+  { text: "A {{c1::Strategy}} swaps an {{c2::algorithm}}.\nAt run time.", extra: "a || b" },
+  { text: 'Area {{c1::<anki-mathjax>\\pi r^2</anki-mathjax>}}, and <anki-mathjax block="true">x \\lt 1</anki-mathjax>.' },
+  { text: "In a subdeck {{c1::x}}." },
+];
+const first = await call("add_anki_cards", { deck: DECK, cards: ankiCards, tags: ["BIO130", "week 3"] });
+const ours = anki.models["Cloze (quercus-mcp)"];
+const addReq = anki.requests.find((r) => r.action === "addNotes");
+check("Anki: note type created once, as Cloze with highlighting and fields Text / Back Extra",
+  first.text.startsWith('Created the note type "Cloze (quercus-mcp)"') && ours?.isCloze === true &&
+  JSON.stringify(ours.fields) === '["Text","Back Extra"]' && /quercus-mcp note type v\d+/.test(ours.templates.Cloze.Front) &&
+  ours.templates.Cloze.Back.includes("{{Back Extra}}") && ours.css.includes(".qm-kw") &&
+  JSON.stringify(anki.models.Cloze.templates.Cloze) === '{"Front":"{{cloze:Text}}","Back":"x"}',
+  first.text);
+check("Anki: existing note matched by text in this deck only (not its subdeck)",
+  first.text.includes('Added 4 of 5 notes (5 cards) to deck "BIO130 - Week 3"') &&
+  first.text.includes("Already in the deck, unchanged: card 2.") &&
+  anki.requests.find((r) => r.action === "findNotes")?.params.query === '"deck:BIO130 - Week 3" -"deck:BIO130 - Week 3::*"',
+  first.text);
+check("Anki: notes use the note type's fields; newline → <br>; raw pipe kept; tags cleaned; key and host",
+  addReq?.params.notes.every((n) => n.modelName === "Cloze (quercus-mcp)" && n.deckName === DECK) &&
+  addReq.params.notes[1].fields.Text === "A {{c1::Strategy}} swaps an {{c2::algorithm}}.<br>At run time." &&
+  addReq.params.notes[1].fields["Back Extra"] === "a || b" &&
+  JSON.stringify(addReq.params.notes[0].tags) === '["quercus-mcp","BIO130","week_3"]' &&
+  anki.requests.every((r) => r.key === "anki-key" && r.host.startsWith("127.0.0.1:") && r.version === 6),
+  JSON.stringify(addReq?.params.notes));
+check("Anki: <anki-mathjax> converted to \\( \\) and \\[ \\]",
+  addReq?.params.notes[2].fields.Text === "Area {{c1::\\(\\pi r^2\\)}}, and \\[x \\lt 1\\].",
+  addReq?.params.notes[2].fields.Text);
+check("Anki: new cards checked in Anki", first.text.includes("Checked in Anki: 5 cards created, as expected."), first.text);
+
+const changedCards = ankiCards.map((c, i) => (i === 0 ? { ...c, extra: "New reason." } : c));
+const resend = await call("add_anki_cards", { deck: DECK, cards: changedCards, tags: ["BIO130", "week 3"] });
+check("Anki: sending a set again adds nothing and reports a changed Extra",
+  resend.text.includes("Added 0 of 5 notes (0 cards)") && resend.text.includes("unchanged: card 2, 3, 4, 5.") &&
+  resend.text.includes("different Extra, left as is: card 1. Call again with update_extra: true") &&
+  !resend.text.includes("note type") && anki.requests.filter((r) => r.action === "createModel").length === 1,
+  resend.text);
+const updated = await call("add_anki_cards", { deck: DECK, cards: changedCards, update_extra: true });
+check("Anki: update_extra replaces the Extra field",
+  updated.text.includes("Extra updated: card 1.") &&
+  anki.notes.find((n) => n.fields.Text?.startsWith("y' = "))?.fields["Back Extra"] === "New reason.",
+  updated.text);
+
+ours.templates.Cloze.Front = "{{cloze:Text}} old version";
+anki.breakRender = true;
+const refreshed = await call("add_anki_cards", { deck: DECK, cards: [{ text: "Fresh {{c1::card}}." }] });
+anki.breakRender = false;
+check("Anki: outdated note type updated in place",
+  refreshed.text.startsWith('Updated the note type "Cloze (quercus-mcp)"') && /note type v\d+/.test(ours.templates.Cloze.Front),
+  refreshed.text);
+check("Anki: an unrendered blank is reported", /1 cards show a raw "\{\{c" marker/.test(refreshed.text), refreshed.text);
+
+const ankiBefore = anki.requests.length;
+const invalid = await call("add_anki_cards", { deck: "X", cards: [
+  { text: "No deletion here." }, { text: "Open {{c1::x and never closed." }, { text: "{{c1::\\frac{1}{2}}}}" },
+  { text: "Twice {{c1::a}}." }, { text: "Twice {{c1::a}}." }, { text: "Ref {{c1::String::valueOf::hint}}." },
+] });
+check("Anki: invalid cards rejected with reasons, nothing sent to Anki",
+  invalid.isError && /No cards were added/.test(invalid.text) && invalid.text.includes("card 1: no cloze deletion") &&
+  invalid.text.includes('card 2: 1 "{{cN::" but 0 "}}"') && invalid.text.includes('card 3: "{{{" or "}}}"') &&
+  invalid.text.includes("card 5: same text as card 4") && invalid.text.includes('card 6: "::" inside a deletion') &&
+  anki.requests.length === ankiBefore,
+  invalid.text);
+
+// ---- import-file fallback
+delete anki.models["Cloze (quercus-mcp)"];
+anki.failCreateModel = true;
+const noModel = await call("add_anki_cards", { deck: DECK, cards: [{ text: "New {{c1::card}}.", extra: "" }] });
+anki.failCreateModel = false;
+const firstFile = join(ANKI_DIR, "bio130_week_3_anki.txt");
+check("Anki: AnkiConnect refusing before any note is added falls back to a file",
+  !noModel.isError && /Could not add the cards directly: AnkiConnect: collection is not available/.test(noModel.text) &&
+  noModel.text.includes(firstFile) && existsSync(firstFile),
+  noModel.text);
+
+const codeCard = { text: 'It prints {{c1::woof}}.<pre><code class="language-java">m.speak();</code></pre>' };
+const asFile = await call("add_anki_cards", { deck: DECK, cards: [...ankiCards, codeCard], delivery: "file" });
+const secondFile = join(ANKI_DIR, "bio130_week_3_anki_2.txt");
+const fileLines = existsSync(secondFile) ? readFileSync(secondFile, "utf8").split("\n") : [];
+check("Anki: delivery=file writes a new file without overwriting; says code isn't highlighted",
+  asFile.text.startsWith("Wrote an import file.") && asFile.text.includes(secondFile) && !asFile.text.includes("AnkiConnect add-on") &&
+  asFile.text.includes("not colour-highlighted"),
+  asFile.text);
+check("Anki: file header sets separator, HTML, standard Cloze note type, deck and tags",
+  fileLines.slice(0, 5).join("\n") === "#separator:pipe\n#html:true\n#notetype:Cloze\n#deck:BIO130 - Week 3\n#tags:quercus-mcp",
+  fileLines.slice(0, 5).join("\n"));
+check("Anki: one note per line, one separator, pipes escaped, math converted",
+  fileLines.length === 12 && fileLines[11] === "" &&
+  fileLines.slice(5, 11).every((l) => l.split("|").length === 2) &&
+  fileLines[7] === "A {{c1::Strategy}} swaps an {{c2::algorithm}}.<br>At run time.|a &#124;&#124; b" &&
+  fileLines[6] === "Already here {{c1::old}}.|Old reason." &&
+  fileLines[8] === "Area {{c1::\\(\\pi r^2\\)}}, and \\[x \\lt 1\\].|",
+  fileLines.join("\n"));
+
+await new Promise((r) => ankiServer.close(r));
+const down = await call("add_anki_cards", { deck: "STA101", cards: [{ text: "A 95% CI {{c1::covers::what?}} the mean 95% of the time." }] });
+check("Anki: Anki not running → file plus AnkiConnect install hint",
+  !down.isError && /Anki is not reachable through AnkiConnect \(nothing is listening on its port\)/.test(down.text) &&
+  down.text.includes(join(ANKI_DIR, "sta101_anki.txt")) && down.text.includes("2055492159"),
+  down.text);
 
 await client.close();
 quercus.close();

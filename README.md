@@ -1,6 +1,6 @@
 # quercus-mcp
 
-> **Fork of [lance-lii/quercus-mcp](https://github.com/lance-lii/quercus-mcp).** This fork lets Claude read your course files and Quercus Pages (lecture slides, notes, tutorial sheets), see your own assignment scores, and use far less context, with a local cache for file text. The goal is turning course content into Anki flashcards. See [What this fork adds](#what-this-fork-adds).
+> **Fork of [lance-lii/quercus-mcp](https://github.com/lance-lii/quercus-mcp).** This fork lets Claude read your course files and Quercus Pages (lecture slides, notes, tutorial sheets), see your own assignment scores, and use far less context, with a local cache for file text. Claude can also put the flashcards it writes from that material straight into Anki. See [What this fork adds](#what-this-fork-adds).
 
 An [MCP](https://modelcontextprotocol.io) server that lets Claude read your University of Toronto **Quercus** courses: assignments, due dates, grades, announcements, files, and modules.
 
@@ -13,16 +13,19 @@ Ask Claude things like:
 - "What's my current grade in CIV100?"
 - "Find the lecture slides for week 3 in my calculus course."
 - "Read the week 3 slides and summarize the key definitions."
+- "Make Anki flashcards from this week's MAT188 lecture notes."
 
 ## How it works
 
 The server runs locally on your computer and talks to the Canvas REST API with a personal access token that you create. Your token stays on your machine. It is only ever sent to your school's Canvas server, never anywhere else.
 
-Every tool is **read-only**. The server can't submit work, post, or change anything in your account.
+Every Quercus tool is **read-only**. The server can't submit work, post, or change anything in your account. The one tool that writes, `add_anki_cards`, writes only to Anki on your computer or to a file on your computer.
 
 ## Setup
 
 **Requirements:** Node.js 24 or newer (the PDF reader needs it), and Claude Code or Claude Desktop.
+
+**Optional, for flashcards:** the [Anki](https://apps.ankiweb.net) desktop app. To add cards without importing a file, also install the [AnkiConnect](https://ankiweb.net/shared/info/2055492159) add-on (in Anki: **Tools → Add-ons → Get Add-ons**, code `2055492159`, then restart Anki) and keep Anki open while Claude adds cards.
 
 ### 1. Get a Quercus access token
 
@@ -93,6 +96,10 @@ Set `QUERCUS_BASE_URL` to your school's Canvas API, for example `https://yoursch
 | `get_course_modules` | A course's modules and their items, each with the ID needed to read it |
 | `get_file_text` | Text of a course file (PDF, PPTX, DOCX, HTML, plain text), split into numbered pages or slides *(added in this fork)* |
 | `get_page_text` | Text of a course Page (tutorial sheets, lecture-notes pages), with maths as LaTeX and a list of the files it links to *(added in this fork)* |
+| `get_flashcard_guide` | The rules Claude follows to write fast, well-made flashcards *(added in this fork)* |
+| `add_anki_cards` | Puts cloze flashcards that Claude wrote into Anki, or into a file Anki imports *(added in this fork)* |
+
+The server also offers a **`make_flashcards` prompt** (optional course and topic). In Claude Desktop it is in the **+** menu under the server's name; in Claude Code type `/mcp__quercus__make_flashcards`.
 
 ## What this fork adds
 
@@ -103,7 +110,7 @@ Set `QUERCUS_BASE_URL` to your school's Canvas API, for example `https://yoursch
   - Use `pages` (for example `"1-20"` or `"3,5-7"`) and `max_chars` (default 60,000) to read long files in pieces. The output says which range to ask for next.
   - Pages or slides with almost no text (scanned pages, image-only slides) are listed as low-text. OCR is not done yet.
   - Older `.ppt` and `.doc` files are not supported. Re-save them as `.pptx` or `.docx`.
-  - If a course hides its Files tab, `list_files` fails. Find file IDs with `get_course_modules` instead (items of type `File`; use `content_id`), or from the linked files that `get_page_text` lists.
+  - If a course hides its Files tab, `list_files` fails. Find file IDs with `get_course_modules` instead (items of type `File`; use `file_id`), or from the linked files that `get_page_text` lists.
 - **`get_page_text` tool.** Many courses put tutorial sheets and lecture notes on Quercus Pages rather than in Files. This tool reads a Page by its `page_url` (from `get_course_modules`, or `front_page` for the course home page) and returns:
   - the text, with headings, lists and table rows kept readable;
   - maths from the Quercus equation editor as LaTeX (`$...$`);
@@ -114,13 +121,20 @@ Set `QUERCUS_BASE_URL` to your school's Canvas API, for example `https://yoursch
 - **Grade tools that are harder to misread.** `list_assignments` now shows your own status and score for each assignment and drops course-wide fields (such as whether *any* student has submitted) that were easy to mistake for yours. `get_course_grades` and `list_all_grades` say when a course hides its total.
 - **Smaller tool output.** Every tool returns only the fields worth reading, one item per line, instead of Quercus's raw JSON (IDs, feature flags, signed tokens). This leaves Claude much more room for the course material itself. Module items name the ID their reader needs (`file_id`, `page_url`, `assignment_id`, `external_url`), and `list_announcements` accepts `start_date` and `end_date` to go past Quercus's default of 14 days.
 - **Local cache for file text.** The text extracted from each file is saved on your computer and reused until the file changes on Quercus (its modified date or size). Opening the same slides again is instant and doesn't download them again. The file's details are always checked live first, so you never get outdated text, and a file that has since been locked is not served. Due dates, announcements and grades are never cached.
-  - Stored in `~/.cache/quercus-mcp/` (on Windows, `C:Users<you>.cachequercus-mcp`). Set `QUERCUS_CACHE_DIR` to move it, or `QUERCUS_CACHE=off` to turn it off. Delete the folder to clear it.
+  - Stored in `~/.cache/quercus-mcp/` (on Windows, `C:\Users\<you>\.cache\quercus-mcp`). Set `QUERCUS_CACHE_DIR` to move it, or `QUERCUS_CACHE=off` to turn it off. Delete the folder to clear it.
 - **Safer downloads.** The token is only sent to your Quercus host. When Quercus redirects a download to its file storage host, the token is not sent there. Files over 50 MB are refused (change with `QUERCUS_MAX_FILE_MB`).
 - **Rate-limit retry.** Requests that Canvas throttles (`403 Rate Limit Exceeded` or `429`), server errors (5xx) and network errors are retried up to 4 times with backoff. `Retry-After` is honoured.
 - **Pagination.** List tools now read up to 10 pages (was 3) and say when results were cut off.
-- **Tests.** `npm test` runs the tools against a mock Quercus server and generated PDF, PPTX and DOCX files, plus a sample course Page.
-
-Planned: a `make_cards` tool that turns course text into Anki cloze cards.
+- **Flashcards.** Ask Claude for flashcards on a topic. It reads the material from Quercus, writes cloze cards, shows them to you for changes, and then puts them into Anki. It works in Claude Desktop chats as well as Claude Code, because the server runs on your computer.
+  - **`get_flashcard_guide`** gives Claude the card-writing rules, so every user gets the same quality without installing anything else. Every card must be doable in your head in about 20 seconds: one short sentence, one hidden word or phrase, one step of thinking. The guide has a menu of card shapes (name it, verdict, predict the output, spot the bug, sequence, both directions, …), advice per subject (programming, statistics, math, proofs), and the exact card format. Claude only reads it when making cards, so it costs nothing in other conversations.
+  - **`add_anki_cards`, Anki open with AnkiConnect:** the notes are added straight into the deck Claude names. They use a note type of their own, **Cloze (quercus-mcp)**, which the tool creates on first use: a Cloze note type that colours code (Java, Python, C, C++, JavaScript, TypeScript, SQL, R) in light and dark mode, offline and on mobile. Your own Cloze note type is never changed. After adding, the tool checks in Anki that the expected number of cards was made and that every blank rendered.
+  - **Sending a set again** adds only the new cards: notes are matched to the deck's existing notes by their exact text. If only the reason on the back changed, Claude can update it in place (`update_extra`). If a card's text changed, it is added as a new note and Claude tells you the old one is still in the deck.
+  - **Without AnkiConnect:** the tool writes a `.txt` file and gives its path. In Anki, choose **File → Import** and pick the file. Its header lines already set the note type (Anki's standard Cloze), deck, separator and HTML, so no settings need changing. Code in imported cards is not coloured.
+  - Files go to `~/Documents/quercus-mcp/anki/` (set `QUERCUS_ANKI_DIR` to move them) and are never overwritten: a second file for the same deck gets `_2`, `_3`, and so on.
+  - Math is stored as `\( … \)`, which Anki renders everywhere (the editor's `<anki-mathjax>` tag is converted, because Anki's reviewer doesn't show it).
+  - Every note is tagged `quercus-mcp`, plus any tags Claude adds (for example the course code), so a set is easy to find or delete later.
+  - Cards with a broken cloze (no deletion, unmatched braces, `}}}`, `::` inside an answer) or the same text twice are rejected before anything is added, with the card numbers to fix.
+- **Tests.** `npm test` runs the tools against a mock Quercus server and generated PDF, PPTX and DOCX files, plus a sample course Page, and runs the flashcard tools against a mock AnkiConnect.
 
 ## Security notes
 
@@ -130,6 +144,7 @@ Planned: a `make_cards` tool that turns course text into Anki cloze cards.
 - This is a personal, local tool. Do not run it as a hosted service for other students: Canvas requires OAuth, not personal tokens, for multi-user apps.
 - Set an expiry date when you create your token.
 - The cache folder holds text from your course files. It stays on your computer, but treat it like the files themselves.
+- `add_anki_cards` only ever contacts `127.0.0.1` (port 8765, or `QUERCUS_ANKI_CONNECT_PORT`), never a host named in a tool call. If you set an API key in AnkiConnect's config, pass it as `QUERCUS_ANKI_CONNECT_KEY`.
 
 ## Development
 
@@ -148,6 +163,9 @@ Source is in `src/`:
 - `grades.ts`: `get_my_scores` and the grade and assignment tools.
 - `compact.ts`: the compact views of Quercus objects that the tools return.
 - `cache.ts`: the local cache for extracted file text.
+- `flashcards.ts`: the card-writing guide (`get_flashcard_guide`) and the `make_flashcards` prompt.
+- `anki.ts`: the `add_anki_cards` tool (AnkiConnect, with an import file as fallback).
+- `ankiNoteType.ts`: the "Cloze (quercus-mcp)" note type: templates, code highlighter and styling.
 - `extract.ts`: text extraction for each file type.
 
 ## Disclaimer
