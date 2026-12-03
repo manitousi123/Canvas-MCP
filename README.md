@@ -6,6 +6,13 @@ An [MCP](https://modelcontextprotocol.io) server that lets Claude read your Univ
 
 Quercus runs on Canvas LMS, so it also works with **any school that uses Canvas**.
 
+> **Before you start, check that this works for you.** It only works:
+>
+> - **In the Claude desktop app** (Windows or macOS), or in Claude Code. The server runs on your own computer, so it
+>   can't be used on claude.ai in a browser, in the Claude phone app, or with other AI apps such as ChatGPT.
+> - **If your school uses Canvas** (Quercus is U of T's Canvas) and lets students create access tokens. It does
+>   not work with other learning systems such as Moodle, Blackboard or Brightspace (D2L).
+
 Ask Claude things like:
 
 - "What's due this week across all my courses?"

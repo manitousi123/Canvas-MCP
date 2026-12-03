@@ -49,7 +49,7 @@ This is a **local, personal-use tool** using a personal access token.
 | `src/anki.ts` | `add_anki_cards` tool: validates cloze cards, adds them through AnkiConnect (127.0.0.1 only) with matching and a post-add check, else writes an import `.txt` |
 | `src/ankiNoteType.ts` | The "Cloze (quercus-mcp)" note type: templates, multi-language code highlighter, CSS, `NOTE_TYPE_VERSION` |
 | `test/make-fixtures.mjs` | Generates small PDF/PPTX/DOCX test files, plus an image-only `scan.pdf` and `scan.pptx`, `diagram.png` and an undecodable `broken.png` |
-| `test/e2e.mjs` | Mock Quercus + mock storage host + mock AnkiConnect, driven through a real MCP stdio client (107 checks) |
+| `test/e2e.mjs` | Mock Quercus + mock storage host + mock AnkiConnect, driven through a real MCP stdio client (111 checks) |
 
 - `docs/SETUP.md` is the step-by-step user guide (token, install, Claude Desktop/Code config, troubleshooting,
   Anki, settings reference), written to become a user-friendly tutorial. Keep it in step with the tools and env
@@ -59,7 +59,8 @@ This is a **local, personal-use tool** using a personal access token.
 - Dependencies are pinned to exact versions that were at least two weeks old when added. Keep that rule when
   adding or upgrading packages.
 - `master` holds all finished work: `feat/get-file-text` was merged by PR #1 on 2026-12-01 (merge commit
-  `69d5275`). Start new work on a feature branch and merge it by pull request. The unmodified upstream import
+  `69d5275`). Start new work on a feature branch and merge it by pull request: GitHub refuses direct pushes
+  to `master` (found 2026-12-03), so even a docs-only change needs a branch and a PR. The unmodified upstream import
   is commit `091f944`, so `git diff 091f944 master` shows everything this fork adds.
 - Remote: `origin` = https://github.com/manitousi123/Canvas-MCP (created 2026-12-01). It is a new repo, not a
   GitHub fork, because local history starts from a copy of upstream rather than upstream's own commits.
@@ -182,7 +183,7 @@ Anki cards (1.5.0 pushed by Mani as `1bb181b` on `feat/anki-cards`; 1.6.0 adds t
     `::` inside a deletion's answer, the same text twice. Newlines become `<br>`. Every note gets tag
     `quercus-mcp`; spaces in tags become `_`.
 
-Scanned pages (1.7.0 on `feat/page-images`; mock-tested):
+Scanned pages (1.7.0; merged by PR #3, and the image-file part by PR #6, on 2026-12-03; mock-tested):
 
 - **Design decided on 2026-12-03:** no OCR service. Claude reads images itself, so the server returns low-text
   pages as MCP image content. No API keys, nothing sent to a third party, and maths/diagrams survive (Google
@@ -242,7 +243,7 @@ Scanned pages (1.7.0 on `feat/page-images`; mock-tested):
   improvised: it opened the built-in browser (stuck at the U of T sign-in) and searched Google Drive.
 - Also found: `list_files` treated **every** 401 as a hidden Files tab, so an expired token would have been
   reported as one. Canvas uses 401 both for a bad token and for "user not authorized to perform that action".
-- **Fixed in 1.7.1** (`fix/expired-token`): `apiError()` in `src/canvas.ts` marks a 401 whose Canvas message
+- **Fixed in 1.7.1** (merged by PR #5): `apiError()` in `src/canvas.ts` marks a 401 whose Canvas message
   mentions the access token (`isTokenRejection()`), on the Quercus origin only, as `tokenRejected` with
   `tokenRejectedMessage()`: the token was rejected, only the user can fix it (steps given, token never in the
   chat), tell them now, and don't look in a browser or other sources. `list_files` passes that through instead
@@ -253,9 +254,9 @@ Scanned pages (1.7.0 on `feat/page-images`; mock-tested):
 The live checks of 1.4.0 (cache `Source:` line, announcements, upcoming events) and 1.6.0 (flashcards in real
 Anki) are counted as done (Mani, 2026-12-03).
 
-1. **Merge `feat/page-images` (1.7.0) by PR**, then try `get_page_images` on a real scanned deck when one shows
-   up: check Claude reads it unprompted after `get_file_text` flags low-text pages, and that the images are
-   legible (raise `MAX_SIDE` / `JPEG_QUALITY` in `src/pageImages.ts` if not).
+1. **Try `get_page_images` on a real scanned deck** when one shows up: check Claude reads it unprompted after
+   `get_file_text` flags low-text pages, and that the images are legible (raise `MAX_SIDE` / `JPEG_QUALITY` in
+   `src/pageImages.ts` if not). Also try it on a diagram linked from a course Page.
 
 ## Smaller follow-ups
 
