@@ -35,6 +35,31 @@ writeFileSync(join(outDir, "lecture.pdf"), makePdf([
   ["The Calvin cycle fixes CO2 in the stroma."],
 ]));
 
+// ---------- Scanned PDF: 7 pages, page 1 is only a red picture (no text), pages 2-7 blank ----------
+function makeImagePdf(pageCount) {
+  const objs = [];
+  const add = (s) => (objs.push(s), objs.length);
+  const catalog = add(null), pagesObj = add(null);
+  const red = "\xff\x00\x00".repeat(4); // 2x2 RGB pixels
+  const image = add(`<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length ${red.length} >>\nstream\n${red}\nendstream`);
+  const kids = [];
+  for (let i = 0; i < pageCount; i++) {
+    const ops = i === 0 ? "q 300 0 0 300 156 246 cm /Im1 Do Q" : "";
+    const content = add(`<< /Length ${ops.length} >>\nstream\n${ops}\nendstream`);
+    kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 612 792] /Contents ${content} 0 R /Resources << /XObject << /Im1 ${image} 0 R >> >> >>`));
+  }
+  objs[catalog - 1] = `<< /Type /Catalog /Pages ${pagesObj} 0 R >>`;
+  objs[pagesObj - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(" ")}] /Count ${kids.length} >>`;
+  let out = "%PDF-1.4\n";
+  const offsets = [];
+  objs.forEach((o, i) => { offsets.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("");
+  out += `trailer\n<< /Size ${objs.length + 1} /Root ${catalog} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, "latin1");
+}
+writeFileSync(join(outDir, "scan.pdf"), makeImagePdf(7));
+
 // ---------- PPTX: presentation order differs from file names ----------
 const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
 const R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -56,6 +81,29 @@ pptx.file("ppt/slides/slide1.xml", slide(shape(para("Second slide: inhibition ty
 pptx.file("ppt/slides/slide3.xml", slide(""));
 pptx.file("ppt/slides/_rels/slide3.xml.rels", rels([["rId1", "image", "../media/image1.png"]]));
 writeFileSync(join(outDir, "slides.pptx"), await pptx.generateAsync({ type: "nodebuffer" }));
+
+// ---------- Scanned PPTX: big picture + small logo, EMF-only slide, text-only slide ----------
+const { createCanvas } = require("@napi-rs/canvas");
+const solidPng = (w, h, color) => {
+  const c = createCanvas(w, h);
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, w, h);
+  return c.toBuffer("image/png");
+};
+const scan = new JSZip();
+scan.file("[Content_Types].xml", `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>`);
+scan.file("ppt/presentation.xml", `<?xml version="1.0"?><p:presentation ${NS}><p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/><p:sldId id="258" r:id="rId3"/></p:sldIdLst></p:presentation>`);
+scan.file("ppt/_rels/presentation.xml.rels", rels([["rId1", "slide", "slides/slide1.xml"], ["rId2", "slide", "slides/slide2.xml"], ["rId3", "slide", "slides/slide3.xml"]]));
+scan.file("ppt/slides/slide1.xml", slide(""));
+scan.file("ppt/slides/_rels/slide1.xml.rels", rels([["rId1", "image", "../media/logo.png"], ["rId2", "image", "../media/scan.png"]]));
+scan.file("ppt/media/logo.png", solidPng(50, 50, "#00c000"));
+scan.file("ppt/media/scan.png", solidPng(3000, 2000, "#0000ff"));
+scan.file("ppt/slides/slide2.xml", slide(""));
+scan.file("ppt/slides/_rels/slide2.xml.rels", rels([["rId1", "image", "../media/diagram.emf"]]));
+scan.file("ppt/media/diagram.emf", Buffer.from("not really an EMF"));
+scan.file("ppt/slides/slide3.xml", slide(shape(para("Only text on this slide"))));
+writeFileSync(join(outDir, "scan.pptx"), await scan.generateAsync({ type: "nodebuffer" }));
 
 // ---------- DOCX ----------
 const docx = new JSZip();

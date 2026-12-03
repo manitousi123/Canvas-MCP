@@ -18,16 +18,18 @@ import { registerPageTextTool } from "./pageText.js";
 import { registerGradeTools } from "./grades.js";
 import { registerAnkiTool } from "./anki.js";
 import { registerFlashcardTools } from "./flashcards.js";
+import { registerPageImagesTool } from "./pageImages.js";
 
 const server = new McpServer(
   {
     name: "quercus",
-    version: "1.6.0",
+    version: "1.7.0",
   },
   {
     instructions:
       "Reads the user's Quercus (Canvas) courses. Find course content with get_course_modules, then read files " +
-      "with get_file_text and pages with get_page_text. To make flashcards: call get_flashcard_guide first and " +
+      "with get_file_text and pages with get_page_text. When get_file_text flags low-text (scanned) pages, look " +
+      "at them with get_page_images. To make flashcards: call get_flashcard_guide first and " +
       "follow it, then add the cards with add_anki_cards.",
   }
 );
@@ -216,6 +218,7 @@ registerPageTextTool(server);
 registerGradeTools(server);
 registerAnkiTool(server);
 registerFlashcardTools(server);
+registerPageImagesTool(server);
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

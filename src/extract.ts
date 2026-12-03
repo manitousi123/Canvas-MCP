@@ -101,16 +101,16 @@ async function extractPdf(bytes: Uint8Array): Promise<Section[]> {
 const xml = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "" });
 
 const REL_NOTES = "/notesSlide";
-const REL_IMAGE = "/image";
+export const REL_IMAGE = "/image";
 const REL_DIAGRAM_DATA = "/diagramData";
 
-interface Relationship {
+export interface Relationship {
   Id: string;
   Type: string;
   Target: string;
 }
 
-async function readRels(zip: JSZip, path: string): Promise<Relationship[]> {
+export async function readRels(zip: JSZip, path: string): Promise<Relationship[]> {
   const file = zip.file(path);
   if (!file) return [];
   const parsed = xml.parse(await file.async("string"));
@@ -119,7 +119,7 @@ async function readRels(zip: JSZip, path: string): Promise<Relationship[]> {
 }
 
 /** Resolves a relationship Target (relative to `fromDir`) to a zip path. */
-function resolvePath(fromDir: string, target: string): string {
+export function resolvePath(fromDir: string, target: string): string {
   if (target.startsWith("/")) return target.slice(1);
   const parts = fromDir.split("/").filter(Boolean);
   for (const seg of target.split("/")) {
@@ -130,7 +130,7 @@ function resolvePath(fromDir: string, target: string): string {
 }
 
 /** Slide paths in presentation order (not file-name order, which changes when slides are moved). */
-async function slideOrder(zip: JSZip): Promise<string[]> {
+export async function slideOrder(zip: JSZip): Promise<string[]> {
   const presFile = zip.file("ppt/presentation.xml");
   if (presFile) {
     const pres = xml.parse(await presFile.async("string"));

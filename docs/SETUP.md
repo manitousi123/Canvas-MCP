@@ -146,6 +146,8 @@ Claude should list your courses. Then try:
 > Read the week 3 slides in my calculus course and summarize the key definitions.
 >
 > Show me my scores in MAT188.
+>
+> Pages 4 to 6 of the week 5 notes are scanned. What do they say?
 
 ### If something goes wrong
 
@@ -156,6 +158,7 @@ Claude should list your courses. Then try:
 | "QUERCUS_API_TOKEN is not set" | The `env` block is missing or misspelled in the config. |
 | 401 / "Invalid access token" | The token is wrong or has expired. Create a new one (Step 1) and update the config. |
 | "This course hides its Files tab" | Normal for many courses. Claude then finds files through the course modules and pages instead; nothing to fix. |
+| "Page images need the @napi-rs/canvas package" | Run `npm install` and then `npm run build` in the `Canvas-MCP` folder, and fully quit and reopen Claude Desktop. |
 | A file or quiz is missing | The instructor may have hidden or locked it. The server can only see what you can see as a student. |
 
 ### Updating to a newer version
@@ -265,5 +268,7 @@ All of these go in the `env` block of the config (Part 1, Step 4). Only the firs
 - Everything it does on Quercus is **read-only**: it can't submit, post, or change anything.
 - Course text it reads is saved on your computer only (the cache folder above), to avoid downloading the same
   file twice.
+- Scanned pages that Claude looks at are turned into images on your computer and sent only to Claude, the same
+  way the text of your files is.
 - This is a personal tool: use your own token only, and don't run it as a service for other students (Canvas
   requires a different sign-in method, OAuth, for that). Check your school's rules on third-party tools.

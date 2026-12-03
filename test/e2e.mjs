@@ -104,6 +104,8 @@ const files = {
   3: { filename: "handout.docx", ct: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
   4: { filename: "archive.zip", ct: "application/zip" },
   5: { filename: "locked.pdf", ct: "application/pdf", locked: true },
+  6: { filename: "scan.pdf", ct: "application/pdf" },
+  7: { filename: "scan.pptx", ct: "application/vnd.openxmlformats-officedocument.presentationml.presentation" },
 };
 let firstMetaCall = true;
 quercus = await listen((req, res) => {
@@ -282,8 +284,8 @@ const call = async (name, args) => {
 
 const tools = (await client.listTools()).tools.map((t) => t.name);
 check(
-  "get_file_text, get_page_text, get_my_scores, add_anki_cards and get_flashcard_guide are registered (16 tools)",
-  ["get_file_text", "get_page_text", "get_my_scores", "add_anki_cards", "get_flashcard_guide"].every((t) => tools.includes(t)) && tools.length === 16,
+  "get_file_text, get_page_images, get_page_text, get_my_scores, add_anki_cards and get_flashcard_guide are registered (17 tools)",
+  ["get_file_text", "get_page_images", "get_page_text", "get_my_scores", "add_anki_cards", "get_flashcard_guide"].every((t) => tools.includes(t)) && tools.length === 17,
   tools.join(",")
 );
 
@@ -292,7 +294,7 @@ console.log("\n--- PDF output ---\n" + pdf.text + "\n");
 check("PDF: rate-limited request was retried", log.rateLimited === 1 && !pdf.isError, pdf.text);
 check("PDF: page 1 text", /--- Page 1 ---\nWeek 3: Photosynthesis/.test(pdf.text), pdf.text);
 check("PDF: page 3 text", /--- Page 3 ---\nThe Calvin cycle fixes CO2/.test(pdf.text));
-check("PDF: page 2 flagged low-text", /Low-text pages .*: 2$/m.test(pdf.text));
+check("PDF: page 2 flagged low-text", /^Low-text pages .*: 2$/m.test(pdf.text));
 
 const pptx = await call("get_file_text", { file_id: "2" });
 console.log("--- PPTX output ---\n" + pptx.text + "\n");
@@ -421,6 +423,70 @@ files[1].locked = true;
 const nowLocked = await call("get_file_text", { file_id: "1" });
 check("Cache: lock checks still apply to cached files", nowLocked.isError && /locked for you/.test(nowLocked.text), nowLocked.text);
 files[1].locked = false;
+
+// ---------- Page images ----------
+const { createRequire } = await import("node:module");
+const { loadImage, createCanvas } = createRequire(join(projectDir, "package.json"))("@napi-rs/canvas");
+const callRaw = (name, args) => client.callTool({ name, arguments: args });
+const texts = (r) => r.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+const imagesOf = (r) => r.content.filter((c) => c.type === "image");
+/** Decodes a returned image; gives its size and a function to read one pixel's [r, g, b]. */
+const decode = async (img) => {
+  const pic = await loadImage(Buffer.from(img.data, "base64"));
+  const c = createCanvas(pic.width, pic.height);
+  const ctx = c.getContext("2d");
+  ctx.drawImage(pic, 0, 0);
+  const px = (x, y) => [...ctx.getImageData(x, y, 1, 1).data.slice(0, 3)];
+  return { width: pic.width, height: pic.height, px };
+};
+const near = ([r, g, b], [R, G, B]) => Math.abs(r - R) < 40 && Math.abs(g - G) < 40 && Math.abs(b - B) < 40;
+
+check("get_file_text: low-text pages point to get_page_images",
+  pdf.text.includes('To read them, look at them as images: call get_page_images with file_id "1" and pages "2" (up to 5 per call).'), pdf.text);
+const scanText = await call("get_file_text", { file_id: "6" });
+check("get_file_text: get_page_images hint names at most 5 pages",
+  /^Low-text pages .*: 1-7$/m.test(scanText.text) && scanText.text.includes('file_id "6" and pages "1-5"'), scanText.text.slice(0, 500));
+
+const scanPdf = await callRaw("get_page_images", { file_id: "6", pages: "1" });
+const pdfImgs = imagesOf(scanPdf);
+check("Images: PDF page returned as one JPEG", !scanPdf.isError && pdfImgs.length === 1 && pdfImgs[0].mimeType === "image/jpeg",
+  JSON.stringify(scanPdf.content.map((c) => c.type === "image" ? c.mimeType : c.text)));
+if (pdfImgs.length) {
+  const p = await decode(pdfImgs[0]);
+  check("Images: PDF page scaled to 1568 px on the long side", p.height === 1568 && Math.abs(p.width - 1211) <= 2, `${p.width}x${p.height}`);
+  check("Images: PDF picture drawn (red centre) on a white page", near(p.px(p.width / 2, p.height / 2), [255, 0, 0]) && near(p.px(10, 10), [255, 255, 255]),
+    `${p.px(p.width / 2, p.height / 2)} / ${p.px(10, 10)}`);
+}
+check("Images: header and page label", texts(scanPdf).includes("Showing page image 1 (JPEG, at most 1568 px on the longest side)") &&
+  texts(scanPdf).includes("--- Page 1 ---"), texts(scanPdf));
+
+const many = await callRaw("get_page_images", { file_id: "6", pages: "1-7" });
+check("Images: at most 5 per call, with the rest to request next",
+  imagesOf(many).length === 5 && texts(many).includes('More: call again with pages="6-7"') && texts(many).includes("--- Page 5 ---") &&
+  !texts(many).includes("--- Page 6 ---"), texts(many));
+
+const scanPptx = await callRaw("get_page_images", { file_id: "7", pages: "1-3" });
+const pptxImgs = imagesOf(scanPptx);
+check("Images: PPTX returns one image (slide 1 only)", !scanPptx.isError && pptxImgs.length === 1, texts(scanPptx));
+if (pptxImgs.length) {
+  const p = await decode(pptxImgs[0]);
+  check("Images: PPTX largest picture chosen and scaled down", p.width === 1568 && Math.abs(p.height - 1045) <= 1 && near(p.px(p.width / 2, p.height / 2), [0, 0, 255]),
+    `${p.width}x${p.height} ${p.px(p.width / 2, p.height / 2)}`);
+}
+check("Images: PPTX notes several pictures", texts(scanPptx).includes("--- Slide 1 --- (slide has 2 pictures; showing the largest)"), texts(scanPptx));
+check("Images: EMF-only slide explained", /--- Slide 2 ---\nNo image: its picture is in an old Office vector format/.test(texts(scanPptx)), texts(scanPptx));
+check("Images: text-only slide explained", /--- Slide 3 ---\nNo image: it has no picture/.test(texts(scanPptx)), texts(scanPptx));
+check("Images: PPTX says slide text is in get_file_text", texts(scanPptx).includes("the slide's own text is in get_file_text"));
+
+const docxImg = await callRaw("get_page_images", { file_id: "3", pages: "1" });
+check("Images: DOCX refused with a pointer to get_file_text", docxImg.isError && /no fixed pages.*get_file_text/.test(texts(docxImg)), texts(docxImg));
+const lockedImg = await callRaw("get_page_images", { file_id: "5", pages: "1" });
+check("Images: locked file refused", lockedImg.isError && /locked for you/.test(texts(lockedImg)), texts(lockedImg));
+const badImg = await callRaw("get_page_images", { file_id: "6", pages: "x" });
+check("Images: invalid pages is an error", badImg.isError && /Invalid pages value/.test(texts(badImg)), texts(badImg));
+const outImg = await callRaw("get_page_images", { file_id: "7", pages: "9" });
+check("Images: out-of-range page is an error", outImg.isError && /No slides in range "9"; the file has 3 slides/.test(texts(outImg)), texts(outImg));
+check("Images: token still never sent to storage host", log.storageAuth.every((a) => a === null), JSON.stringify(log.storageAuth));
 
 // ---------- Compact output ----------
 const lines = (t) => t.split("\n").filter((l) => l.startsWith("{"));
