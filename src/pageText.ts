@@ -81,7 +81,13 @@ export function renderPage(courseId: string, page: CanvasPage, origin: string): 
     text || "(This page has no text.)",
   ];
   if (links.files.length) {
-    out.push("", "Linked files (read with get_file_text, using the file_id):");
+    const hasImages = links.files.some((f) => f.text.startsWith("[image]"));
+    out.push(
+      "",
+      hasImages
+        ? "Linked files (read with get_file_text, using the file_id; look at [image] files with get_page_images):"
+        : "Linked files (read with get_file_text, using the file_id):"
+    );
     for (const f of links.files) out.push(`- file_id ${f.id}: ${f.text}`);
   }
   if (links.pages.length) {
@@ -103,7 +109,8 @@ export function registerPageTextTool(server: McpServer): void {
       description:
         "Read a Quercus course Page (a wiki page made in Quercus, such as tutorial sheets, lecture-notes " +
         "pages or course info) and return its text, with maths kept as LaTeX. Also lists the files and " +
-        "pages it links to, so you can read those next with get_file_text or get_page_text. Get page_url " +
+        "pages it links to, so you can read those next with get_file_text or get_page_text (images: " +
+        "get_page_images). Get page_url " +
         "from get_course_modules (items of type Page) or from a link; use \"front_page\" for the course home " +
         "page. Use this instead of opening Quercus in a browser, which requires the user's U of T sign-in.",
       inputSchema: {

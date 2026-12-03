@@ -105,6 +105,10 @@ scan.file("ppt/media/diagram.emf", Buffer.from("not really an EMF"));
 scan.file("ppt/slides/slide3.xml", slide(shape(para("Only text on this slide"))));
 writeFileSync(join(outDir, "scan.pptx"), await scan.generateAsync({ type: "nodebuffer" }));
 
+// ---------- Image files: a course diagram, and a file that only claims to be a PNG ----------
+writeFileSync(join(outDir, "diagram.png"), solidPng(2000, 1000, "#00a000"));
+writeFileSync(join(outDir, "broken.png"), Buffer.from("this is not a picture"));
+
 // ---------- DOCX ----------
 const docx = new JSZip();
 docx.file("[Content_Types].xml", `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`);
