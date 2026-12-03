@@ -245,13 +245,19 @@ Anki) are counted as done (Mani, 2026-12-03).
   `^1.12.0`, locked at 1.30.0), `fast-xml-parser` 5.12.0 → 5.12.1, and `npm audit fix` updated body-parser,
   fast-uri and qs. `audit fix` picked versions under two weeks old for four transitive packages, so
   `package.json` `overrides` pin each to the newest fixed version that was ≥ 2 weeks old: `@hono/node-server`
-  2.1.9, `hono` 4.13.19, `ip-address` 10.7.6. Remaining:
-  - `cross-spawn` held at 7.0.6 (critical: command injection when spawning Windows batch files). The fix 7.1.0
-    came out 2026-11-28 in a burst of eight releases in two days. Only the SDK's stdio *client* uses it (this
-    server never spawns anything; the tests spawn `node`). **After 2026-12-12**, set the override to the
-    then-newest 7.1.x that is ≥ 2 weeks old.
-  - `zod` 3.x (high: memory exhaustion on oversized collections). The fix is zod 4, a major upgrade; inputs only
-    come from the local Claude client over stdio. Migrate deliberately, checking the SDK's zod 4 support.
+  2.1.9, `hono` 4.13.19, `ip-address` 10.7.6.
+  - **zod 3 → 4 (done 2026-12-03):** `zod` pinned to **4.6.7** (released 2026-10-12, the newest release; the
+    fix for GHSA-mrhx-c7xc-m3w5, memory exhaustion on oversized constrained collections, is in 4.6.6+). The SDK
+    stays at 1.32.2: its dependency and peer range is `zod ^3.25 || ^4.0`, and it converts zod 4 schemas with
+    zod's own `toJSONSchema` (zod 3 ones with `zod-to-json-schema`, whose peer range also allows zod 4). No
+    source change was needed: the schemas only use `string`/`number`/`boolean`/`enum`/`array`/`object` with
+    `trim`, `int`, `min`, `max`, `optional`, `describe`. The advertised tool schemas are the same as under
+    zod 3 except that objects no longer carry `additionalProperties: false`; unknown keys are still stripped
+    at runtime, as before.
+  - Remaining: `cross-spawn` held at 7.0.6 (critical: command injection when spawning Windows batch files). The
+    fix 7.1.0 came out 2026-11-28 in a burst of eight releases in two days. Only the SDK's stdio *client* uses
+    it (this server never spawns anything; the tests spawn `node`). **After 2026-12-12**, set the override to
+    the then-newest 7.1.x that is ≥ 2 weeks old.
   - Drop an override once the SDK's own dependency range already resolves to a version that is old enough.
 - If some Canvas `url` for a file is not on the Quercus host, `downloadFile` refuses it. Revisit only if that
   happens in practice.
