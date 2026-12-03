@@ -54,6 +54,8 @@ This is a **local, personal-use tool** using a personal access token.
 - `docs/SETUP.md` is the step-by-step user guide (token, install, Claude Desktop/Code config, troubleshooting,
   Anki, settings reference), written to become a user-friendly tutorial. Keep it in step with the tools and env
   vars. The server does not load `.env` itself; the guide uses `node --env-file=…` for that (checked 2026-12-02).
+  It is the **only** setup guide: the README's Setup section just links to it (decided 2026-12-03, so there are
+  not two guides to keep in step). Put setup steps in `docs/SETUP.md`, never in the README.
 - `npm run build`, `npm test` (builds, generates fixtures into `test/.fixtures/`, runs e2e).
 - **Requires Node 24** because unpdf 2.x does. The README says so.
 - Dependencies are pinned to exact versions that were at least two weeks old when added. Keep that rule when
