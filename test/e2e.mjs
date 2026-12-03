@@ -116,6 +116,11 @@ quercus = await listen((req, res) => {
   if (url.pathname.startsWith("/api/")) log.apiAuth.push(req.headers.authorization ?? null);
 
   let m;
+  // Course 666 and file 10 answer as Quercus does once the token has expired.
+  if (url.pathname.startsWith("/api/v1/courses/666/") || url.pathname === "/api/v1/files/10") {
+    res.writeHead(401, { "Content-Type": "application/json", "WWW-Authenticate": 'Bearer realm="canvas-lms"' });
+    return res.end('{"errors":[{"message":"Invalid access token."}]}');
+  }
   if ((m = url.pathname.match(/^\/api\/v1\/files\/(\d+)$/))) {
     if (firstMetaCall) {
       firstMetaCall = false;
@@ -146,6 +151,11 @@ quercus = await listen((req, res) => {
   }
   if (url.pathname === "/api/v1/courses/7/files") {
     res.writeHead(403, { "Content-Type": "application/json" });
+    return res.end('{"status":"unauthorized","errors":[{"message":"user not authorized to perform that action"}]}');
+  }
+  // Canvas also uses 401 for an action the user may not do: still a hidden Files tab, not a token problem.
+  if (url.pathname === "/api/v1/courses/6/files") {
+    res.writeHead(401, { "Content-Type": "application/json" });
     return res.end('{"status":"unauthorized","errors":[{"message":"user not authorized to perform that action"}]}');
   }
   if (url.pathname === "/api/v1/courses/9/pages/week-11-tutorial") {
@@ -339,6 +349,21 @@ check(
   hidden.isError && /hides its Files tab/.test(hidden.text) && /get_course_modules/.test(hidden.text) && /get_page_text/.test(hidden.text),
   hidden.text
 );
+const hidden401 = await call("list_files", { course_id: "6" });
+check("list_files 401 'not authorized' is still a hidden Files tab", hidden401.isError && /hides its Files tab/.test(hidden401.text), hidden401.text);
+
+// ---------- Expired or revoked token ----------
+const tokenMsg = (t) =>
+  /access token was rejected: it has expired, been deleted, or is wrong \(Quercus said: "Invalid access token\."\)/.test(t) &&
+  t.includes("Account → Settings → Approved Integrations → New Access Token") && /never in the chat/.test(t) &&
+  /Don't look for the course material in a browser/.test(t) && !t.includes(TOKEN);
+const expiredModules = await call("get_course_modules", { course_id: "666" });
+check("Expired token: tells Claude only the user can fix it, with the steps", expiredModules.isError && tokenMsg(expiredModules.text), expiredModules.text);
+const expiredFiles = await call("list_files", { course_id: "666" });
+check("Expired token: list_files doesn't blame the Files tab", expiredFiles.isError && tokenMsg(expiredFiles.text) && !/Files tab/.test(expiredFiles.text),
+  expiredFiles.text);
+const expiredFile = await call("get_file_text", { file_id: "10" });
+check("Expired token: get_file_text gives the same message", expiredFile.isError && tokenMsg(expiredFile.text), expiredFile.text);
 
 const page = await call("get_page_text", { course_id: "9", page_url: "week-11-tutorial" });
 console.log("\n--- Page output ---\n" + page.text + "\n");

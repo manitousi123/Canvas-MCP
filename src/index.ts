@@ -23,7 +23,7 @@ import { registerPageImagesTool } from "./pageImages.js";
 const server = new McpServer(
   {
     name: "quercus",
-    version: "1.7.0",
+    version: "1.7.1",
   },
   {
     instructions:
@@ -139,7 +139,8 @@ server.registerTool(
       });
       return textResult(jsonList(files.items.map(compactFile), files.truncated));
     } catch (err) {
-      if (err instanceof CanvasApiError && (err.status === 401 || err.status === 403)) {
+      // A rejected token is also a 401, but it is not about the Files tab: pass its message through.
+      if (err instanceof CanvasApiError && !err.tokenRejected && (err.status === 401 || err.status === 403)) {
         throw new Error(
           `This course hides its Files tab from students, so its files can't be listed (Quercus returned ${err.status}). ` +
             "Its files are usually still readable: call get_course_modules, then read File items with " +

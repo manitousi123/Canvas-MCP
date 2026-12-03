@@ -123,15 +123,54 @@ function redactUrl(url: string): string {
 export class CanvasApiError extends Error {
   constructor(
     readonly status: number,
-    message: string
+    message: string,
+    /** True when Quercus rejected the access token itself (expired, deleted or wrong), not one request. */
+    readonly tokenRejected = false
   ) {
     super(message);
     this.name = "CanvasApiError";
   }
 }
 
+/** The first `errors[].message` of a Canvas error body, if it has one. */
+function canvasErrorMessage(body: string): string | undefined {
+  try {
+    const msg = (JSON.parse(body) as { errors?: { message?: unknown }[] }).errors?.[0]?.message;
+    return typeof msg === "string" ? msg : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Canvas answers 401 both for a bad token ("Invalid access token.") and for an action the user may not do
+ * ("user not authorized to perform that action", e.g. a hidden Files tab). Only the first is a token problem.
+ */
+export function isTokenRejection(status: number, body: string): boolean {
+  return status === 401 && /access[ _]token|token (has )?expired/i.test(canvasErrorMessage(body) ?? body);
+}
+
+/**
+ * The message for a rejected token. It tells Claude that only the user can fix this, because without it Claude
+ * tried the built-in browser (stuck at the U of T sign-in) and the user's Google Drive instead.
+ */
+export function tokenRejectedMessage(detail: string): string {
+  return (
+    `The Quercus access token was rejected: it has expired, been deleted, or is wrong (Quercus said: "${detail}"). ` +
+    "No Quercus data can be read until the user replaces it, and only the user can do that: in Quercus, go to " +
+    "Account → Settings → Approved Integrations → New Access Token, put the new token in QUERCUS_API_TOKEN in " +
+    "the Claude config (never in the chat), then fully quit and reopen Claude. Tell the user this now. Don't look " +
+    "for the course material in a browser (it needs the user's U of T sign-in) or in other sources instead."
+  );
+}
+
 async function apiError(res: Response, url: string): Promise<CanvasApiError> {
   const body = await res.text().catch(() => "");
+  // Only Quercus itself judges the token; a storage-host error is about its own signed URL.
+  if (new URL(url).origin === BASE_ORIGIN && isTokenRejection(res.status, body)) {
+    const detail = canvasErrorMessage(body) ?? (body.slice(0, 200) || res.statusText);
+    return new CanvasApiError(res.status, tokenRejectedMessage(detail), true);
+  }
   return new CanvasApiError(
     res.status,
     `Quercus API error ${res.status} ${res.statusText} for ${redactUrl(url)}: ${body.slice(0, 500)}`

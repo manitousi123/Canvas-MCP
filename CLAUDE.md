@@ -235,6 +235,19 @@ Scanned pages (1.7.0 on `feat/page-images`; mock-tested):
     PDF, not in Canvas.
   - `list_assignments` output is very large (descriptions, `secure_params` JWTs, many unused flags).
 
+## Live test findings (2026-12-03, expired token)
+
+- Mani's token reached its expiry date (2026-12-02). Quercus then answers every request with 401
+  `{"errors":[{"message":"Invalid access token."}]}`. The server passed that on raw, so Claude Desktop
+  improvised: it opened the built-in browser (stuck at the U of T sign-in) and searched Google Drive.
+- Also found: `list_files` treated **every** 401 as a hidden Files tab, so an expired token would have been
+  reported as one. Canvas uses 401 both for a bad token and for "user not authorized to perform that action".
+- **Fixed in 1.7.1** (`fix/expired-token`): `apiError()` in `src/canvas.ts` marks a 401 whose Canvas message
+  mentions the access token (`isTokenRejection()`), on the Quercus origin only, as `tokenRejected` with
+  `tokenRejectedMessage()`: the token was rejected, only the user can fix it (steps given, token never in the
+  chat), tell them now, and don't look in a browser or other sources. `list_files` passes that through instead
+  of the hidden-tab message. 4 e2e checks cover it, including a 401 "not authorized" that is still a hidden tab.
+
 ## Next steps (in order)
 
 The live checks of 1.4.0 (cache `Source:` line, announcements, upcoming events) and 1.6.0 (flashcards in real
@@ -250,13 +263,19 @@ Anki) are counted as done (Mani, 2026-12-03).
   `^1.12.0`, locked at 1.30.0), `fast-xml-parser` 5.12.0 → 5.12.1, and `npm audit fix` updated body-parser,
   fast-uri and qs. `audit fix` picked versions under two weeks old for four transitive packages, so
   `package.json` `overrides` pin each to the newest fixed version that was ≥ 2 weeks old: `@hono/node-server`
-  2.1.9, `hono` 4.13.19, `ip-address` 10.7.6. Remaining:
-  - `cross-spawn` held at 7.0.6 (critical: command injection when spawning Windows batch files). The fix 7.1.0
-    came out 2026-11-28 in a burst of eight releases in two days. Only the SDK's stdio *client* uses it (this
-    server never spawns anything; the tests spawn `node`). **After 2026-12-12**, set the override to the
-    then-newest 7.1.x that is ≥ 2 weeks old.
-  - `zod` 3.x (high: memory exhaustion on oversized collections). The fix is zod 4, a major upgrade; inputs only
-    come from the local Claude client over stdio. Migrate deliberately, checking the SDK's zod 4 support.
+  2.1.9, `hono` 4.13.19, `ip-address` 10.7.6.
+  - **zod 3 → 4 (done 2026-12-03):** `zod` pinned to **4.6.7** (released 2026-10-12, the newest release; the
+    fix for GHSA-mrhx-c7xc-m3w5, memory exhaustion on oversized constrained collections, is in 4.6.6+). The SDK
+    stays at 1.32.2: its dependency and peer range is `zod ^3.25 || ^4.0`, and it converts zod 4 schemas with
+    zod's own `toJSONSchema` (zod 3 ones with `zod-to-json-schema`, whose peer range also allows zod 4). No
+    source change was needed: the schemas only use `string`/`number`/`boolean`/`enum`/`array`/`object` with
+    `trim`, `int`, `min`, `max`, `optional`, `describe`. The advertised tool schemas are the same as under
+    zod 3 except that objects no longer carry `additionalProperties: false`; unknown keys are still stripped
+    at runtime, as before.
+  - Remaining: `cross-spawn` held at 7.0.6 (critical: command injection when spawning Windows batch files). The
+    fix 7.1.0 came out 2026-11-28 in a burst of eight releases in two days. Only the SDK's stdio *client* uses
+    it (this server never spawns anything; the tests spawn `node`). **After 2026-12-12**, set the override to
+    the then-newest 7.1.x that is ≥ 2 weeks old.
   - Drop an override once the SDK's own dependency range already resolves to a version that is old enough.
 - If some Canvas `url` for a file is not on the Quercus host, `downloadFile` refuses it. Revisit only if that
   happens in practice.
