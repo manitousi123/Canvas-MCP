@@ -7,8 +7,11 @@ file.
 **What you need**
 
 - A computer running Windows or macOS.
-- The **Claude Desktop** app (or Claude Code). This does not work in Claude in a web browser or on a phone,
-  because the server runs on your own computer.
+- The **Claude Desktop** app (or Claude Code). This does not work in Claude in a web browser, in the Claude
+  phone app, or in other AI apps such as ChatGPT, because the server runs on your own computer.
+- A school that uses **Canvas**. Quercus is U of T's Canvas; other schools often call theirs "Canvas" or use a
+  web address ending in `instructure.com`. If your school uses Moodle, Blackboard or Brightspace (D2L) instead,
+  this won't work.
 - Your Quercus (or other Canvas) login.
 - For flashcards: the free **Anki** desktop app (Part 2).
 
@@ -24,6 +27,8 @@ The token lets the server read your courses as you. Treat it like a password.
 2. In the left menu, click **Account**, then **Settings**.
    (Direct link for U of T: [q.utoronto.ca/profile/settings](https://q.utoronto.ca/profile/settings).)
 3. Scroll down to **Approved Integrations** and click **+ New Access Token**.
+   If there is no **+ New Access Token** button, your school has turned off student access tokens, and
+   this tool can't be used there.
 4. Fill in the form:
    - **Purpose:** anything you'll recognise, e.g. `Claude`.
    - **Expires:** pick a date, e.g. the end of the term. You can make a new token later.
