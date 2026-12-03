@@ -2,10 +2,12 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { canvasGetOne, downloadFile } from "./canvas.js";
 import { readCachedText, writeCachedText } from "./cache.js";
-import { detectKind, extractText, type Extracted, type Section } from "./extract.js";
+import { detectKind, extractText, type Extracted, type FileKind, type Section } from "./extract.js";
 
 const MAX_FILE_MB = Number(process.env.QUERCUS_MAX_FILE_MB ?? 50);
 const DEFAULT_MAX_CHARS = 60_000;
+/** Most page images get_page_images returns in one call. */
+export const MAX_PAGE_IMAGES = 5;
 
 /** The fields of a Canvas File object that this tool uses. */
 export interface CanvasFile {
@@ -28,12 +30,18 @@ export interface LoadedText {
   cachedAt?: string;
 }
 
+export interface CheckedFile {
+  name: string;
+  kind: FileKind;
+  url: string;
+  maxBytes: number;
+}
+
 /**
- * Returns a file's text: from the local cache when this exact version of the file was extracted before,
- * otherwise by downloading and extracting it. Lock, visibility and size checks always run first, against
- * live metadata, so a file that is now locked is never served from the cache.
+ * Checks a file's live metadata before anything is downloaded or read from the cache: supported type, not
+ * locked, has a download URL, under the size limit. Shared by get_file_text and get_page_images.
  */
-export async function loadFileText(file: CanvasFile): Promise<LoadedText> {
+export function checkFile(file: CanvasFile): CheckedFile {
   const name = file.display_name || file.filename;
   const kind = detectKind(file.filename || name, file["content-type"]);
   if (!kind) {
@@ -52,12 +60,21 @@ export async function loadFileText(file: CanvasFile): Promise<LoadedText> {
   if (file.size && file.size > maxBytes) {
     throw new Error(`"${name}" is ${(file.size / 1e6).toFixed(1)} MB, over the ${MAX_FILE_MB} MB limit (QUERCUS_MAX_FILE_MB).`);
   }
+  return { name, kind, url: file.url, maxBytes };
+}
 
+/**
+ * Returns a file's text: from the local cache when this exact version of the file was extracted before,
+ * otherwise by downloading and extracting it. Lock, visibility and size checks always run first, against
+ * live metadata, so a file that is now locked is never served from the cache.
+ */
+export async function loadFileText(file: CanvasFile): Promise<LoadedText> {
+  const { name, kind, url, maxBytes } = checkFile(file);
   const key = { id: file.id, modified_at: file.modified_at ?? file.updated_at, size: file.size };
   const cached = await readCachedText(key);
   if (cached) return cached;
 
-  const bytes = await downloadFile(file.url, maxBytes);
+  const bytes = await downloadFile(url, maxBytes);
   let doc: Extracted;
   try {
     doc = await extractText(bytes, kind);
@@ -151,8 +168,11 @@ export function renderText(
     header.push(`More text: call again with pages="${formatRange(remaining)}"`);
   }
   if (lowText.length) {
+    const first = formatRange(lowText.slice(0, MAX_PAGE_IMAGES));
     header.push(
-      `Low-text ${unitLower}s (probably scanned pages or images; their content is likely missing): ${formatRange(lowText)}`
+      `Low-text ${unitLower}s (probably scanned pages or images; their text is missing here): ${formatRange(lowText)}`,
+      `To read them, look at them as images: call get_page_images with file_id "${file.id}" and pages "${first}" ` +
+        `(up to ${MAX_PAGE_IMAGES} per call).`
     );
   }
   return `${header.join("\n")}\n\n${body.trimEnd()}`;

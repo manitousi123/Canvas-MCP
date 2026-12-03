@@ -1,6 +1,6 @@
 # quercus-mcp
 
-> **Fork of [lance-lii/quercus-mcp](https://github.com/lance-lii/quercus-mcp).** This fork lets Claude read your course files and Quercus Pages (lecture slides, notes, tutorial sheets), see your own assignment scores, and use far less context, with a local cache for file text. Claude can also put the flashcards it writes from that material straight into Anki. See [What this fork adds](#what-this-fork-adds).
+> **Fork of [lance-lii/quercus-mcp](https://github.com/lance-lii/quercus-mcp).** This fork lets Claude read your course files and Quercus Pages (lecture slides, notes, tutorial sheets), look at scanned pages and diagrams, see your own assignment scores, and use far less context, with a local cache for file text. Claude can also put the flashcards it writes from that material straight into Anki. See [What this fork adds](#what-this-fork-adds).
 
 An [MCP](https://modelcontextprotocol.io) server that lets Claude read your University of Toronto **Quercus** courses: assignments, due dates, grades, announcements, files, and modules.
 
@@ -98,6 +98,7 @@ Set `QUERCUS_BASE_URL` to your school's Canvas API, for example `https://yoursch
 | `get_file_download_url` | Metadata and an authenticated download link for a file |
 | `get_course_modules` | A course's modules and their items, each with the ID needed to read it |
 | `get_file_text` | Text of a course file (PDF, PPTX, DOCX, HTML, plain text), split into numbered pages or slides *(added in this fork)* |
+| `get_page_images` | PDF pages, or the pictures on PPTX slides, as images, so Claude can read scanned pages, handwriting and diagrams *(added in this fork)* |
 | `get_page_text` | Text of a course Page (tutorial sheets, lecture-notes pages), with maths as LaTeX and a list of the files it links to *(added in this fork)* |
 | `get_flashcard_guide` | The rules Claude follows to write fast, well-made flashcards *(added in this fork)* |
 | `add_anki_cards` | Puts cloze flashcards that Claude wrote into Anki, or into a file Anki imports *(added in this fork)* |
@@ -111,9 +112,14 @@ The server also offers a **`make_flashcards` prompt** (optional course and topic
   - **PPTX:** text per slide, in presentation order, with bullet indentation, SmartArt text and speaker notes.
   - **DOCX, HTML, plain text:** text split into parts of about 8,000 characters.
   - Use `pages` (for example `"1-20"` or `"3,5-7"`) and `max_chars` (default 60,000) to read long files in pieces. The output says which range to ask for next.
-  - Pages or slides with almost no text (scanned pages, image-only slides) are listed as low-text. OCR is not done yet.
+  - Pages or slides with almost no text (scanned pages, image-only slides) are listed as low-text, with the `get_page_images` call that shows them to Claude.
   - Older `.ppt` and `.doc` files are not supported. Re-save them as `.pptx` or `.docx`.
   - If a course hides its Files tab, `list_files` fails. Find file IDs with `get_course_modules` instead (items of type `File`; use `file_id`), or from the linked files that `get_page_text` lists.
+- **`get_page_images` tool (reading scanned pages).** Claude can read images itself, so instead of a separate OCR service the server shows it the page. No API key or outside service is needed, and maths and diagrams come through far better than with OCR.
+  - **PDF:** each requested page is drawn as an image.
+  - **PPTX:** the picture placed on each slide is returned (the largest one, if there are several). The slide's own text is already in `get_file_text`. Pictures in old Office vector formats (EMF/WMF) can't be shown; the tool says so.
+  - At most 5 images per call, each a JPEG at most 1568 pixels on its longest side (about 1,500 tokens of context). The output says which pages to ask for next. DOCX, HTML and text files have no pages to show.
+  - Uses `@napi-rs/canvas`, which `npm install` downloads ready-built for Windows, macOS and Linux. Page images are not cached.
 - **`get_page_text` tool.** Many courses put tutorial sheets and lecture notes on Quercus Pages rather than in Files. This tool reads a Page by its `page_url` (from `get_course_modules`, or `front_page` for the course home page) and returns:
   - the text, with headings, lists and table rows kept readable;
   - maths from the Quercus equation editor as LaTeX (`$...$`);
@@ -137,7 +143,7 @@ The server also offers a **`make_flashcards` prompt** (optional course and topic
   - Math is stored as `\( … \)`, which Anki renders everywhere (the editor's `<anki-mathjax>` tag is converted, because Anki's reviewer doesn't show it).
   - Every note is tagged `quercus-mcp`, plus any tags Claude adds (for example the course code), so a set is easy to find or delete later.
   - Cards with a broken cloze (no deletion, unmatched braces, `}}}`, `::` inside an answer) or the same text twice are rejected before anything is added, with the card numbers to fix.
-- **Tests.** `npm test` runs the tools against a mock Quercus server and generated PDF, PPTX and DOCX files, plus a sample course Page, and runs the flashcard tools against a mock AnkiConnect.
+- **Tests.** `npm test` runs the tools against a mock Quercus server and generated PDF, PPTX and DOCX files (including an image-only PDF and PPTX for `get_page_images`), plus a sample course Page, and runs the flashcard tools against a mock AnkiConnect.
 
 ## Security notes
 
@@ -162,6 +168,7 @@ Source is in `src/`:
 - `canvas.ts`: API client, pagination, retry and file download.
 - `index.ts`: the other original tools.
 - `fileText.ts`: the `get_file_text` tool.
+- `pageImages.ts`: the `get_page_images` tool.
 - `pageText.ts`: the `get_page_text` tool.
 - `grades.ts`: `get_my_scores` and the grade and assignment tools.
 - `compact.ts`: the compact views of Quercus objects that the tools return.

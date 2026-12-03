@@ -42,13 +42,14 @@ This is a **local, personal-use tool** using a personal access token.
 | `src/grades.ts` | `get_my_scores`, plus `list_assignments`, `get_course_grades`, `list_all_grades` (moved here, compact output) |
 | `src/fileText.ts` | `get_file_text` tool; `loadFileText()` checks lock/size live, then uses the cache; page-range parsing and output rendering |
 | `src/cache.ts` | Local cache of extracted file text, keyed on file id + `modified_at` + size + `EXTRACTOR_VERSION` |
+| `src/pageImages.ts` | `get_page_images` tool: PDF pages drawn as JPEG, or the largest picture on each PPTX slide, at most 5 per call |
 | `src/pageText.ts` | `get_page_text` tool; `collectLinks()` sorts page links into files, pages and other links |
 | `src/extract.ts` | Text extraction: PDF (unpdf), PPTX (jszip + fast-xml-parser), DOCX (mammoth), HTML (`htmlToText`, keeps equation-editor LaTeX), plain text |
 | `src/flashcards.ts` | `FLASHCARD_GUIDE` (card-writing rules), `get_flashcard_guide` tool, `make_flashcards` prompt |
 | `src/anki.ts` | `add_anki_cards` tool: validates cloze cards, adds them through AnkiConnect (127.0.0.1 only) with matching and a post-add check, else writes an import `.txt` |
 | `src/ankiNoteType.ts` | The "Cloze (quercus-mcp)" note type: templates, multi-language code highlighter, CSS, `NOTE_TYPE_VERSION` |
-| `test/make-fixtures.mjs` | Generates small PDF/PPTX/DOCX test files |
-| `test/e2e.mjs` | Mock Quercus + mock storage host + mock AnkiConnect, driven through a real MCP stdio client (82 checks) |
+| `test/make-fixtures.mjs` | Generates small PDF/PPTX/DOCX test files, plus an image-only `scan.pdf` and `scan.pptx` |
+| `test/e2e.mjs` | Mock Quercus + mock storage host + mock AnkiConnect, driven through a real MCP stdio client (100 checks) |
 
 - `docs/SETUP.md` is the step-by-step user guide (token, install, Claude Desktop/Code config, troubleshooting,
   Anki, settings reference), written to become a user-friendly tutorial. Keep it in step with the tools and env
@@ -137,8 +138,8 @@ checked live):
 - Page text is **not** cached: reading a page needs the same API call as checking its `updated_at`, so a cache
   would save nothing.
 
-Anki cards (1.5.0 pushed by Mani as `1bb181b` on `feat/anki-cards`; 1.6.0 adds the skills. Mock-tested only,
-not yet tried with real Anki; the code highlighter was checked in a browser):
+Anki cards (1.5.0 pushed by Mani as `1bb181b` on `feat/anki-cards`; 1.6.0 adds the skills. Merged by PR #2
+(`dafa2f3`). Mani confirmed on 2026-12-03 that it works with real Anki):
 
 - **Design decided on 2026-12-02:** Claude writes the cards; the server validates and delivers them. This
   replaces the original `make_cards(text)` idea. The tool lives in this server (not a separate Anki server) so
@@ -181,6 +182,24 @@ not yet tried with real Anki; the code highlighter was checked in a browser):
     `::` inside a deletion's answer, the same text twice. Newlines become `<br>`. Every note gets tag
     `quercus-mcp`; spaces in tags become `_`.
 
+Scanned pages (1.7.0 on `feat/page-images`; mock-tested):
+
+- **Design decided on 2026-12-03:** no OCR service. Claude reads images itself, so the server returns low-text
+  pages as MCP image content. No API keys, nothing sent to a third party, and maths/diagrams survive (Google
+  Vision/Mathpix would need a key per user; `tesseract.js` garbles maths). A temporary test tool confirmed on
+  2026-12-03 that **Claude Desktop passes tool images to Claude**: it read the phrase, equation and shape in it.
+- **`get_page_images(file_id, pages)`** (`src/pageImages.ts`): `pages` is required; at most `MAX_PAGE_IMAGES`
+  (5) per call, then `More: call again with pages=…`. JPEG quality 85, longest side ≤ 1568 px (Claude's own
+  working size). PDF: unpdf `renderPageAsImage`. PPTX: the largest picture in the slide's image relationships
+  (slide text is not drawn; EMF/WMF and text-only slides give a "No image:" note). DOCX/HTML/text refused (no
+  pages). Not cached. `@napi-rs/canvas` 1.1.1 (newest ≥ 2 weeks old; 1.2.0 was too new) is loaded lazily, so the
+  rest of the server still runs if its native binary is missing.
+- `checkFile()` in `src/fileText.ts` now holds the lock/URL/size/type checks shared by both tools.
+- The low-text line in `get_file_text` now names the call: `call get_page_images with file_id "…" and pages "…"`
+  (first 5 low-text pages). Output wording only, so `EXTRACTOR_VERSION` is unchanged. Server `instructions` and
+  `FLASHCARD_GUIDE` mention it.
+- Never pass a string to canvas `loadImage` (it treats strings as URLs or paths); always bytes.
+
 ## Live test findings (2026-11-30, MAT244)
 
 - The server connects and works with a real token.
@@ -213,18 +232,12 @@ not yet tried with real Anki; the code highlighter was checked in a browser):
 
 ## Next steps (in order)
 
-1. **Finish the live check of 1.4.0**: after a restart, ask for a file Claude has read before and confirm it
-   explains the cache correctly with the new `Source:` line. Also check announcements and upcoming events read
-   well; the upcoming-events shape for assignments was written from the Canvas docs, not real data.
-2. **Live check of the flashcard tools** (1.6.0): restart Claude Desktop, open Anki with AnkiConnect, and use
-   the `make_flashcards` prompt on a small topic. Confirm Claude reads `get_flashcard_guide`, shows the set
-   first, and that the cards land in the deck with the "Cloze (quercus-mcp)" note type: blanks, math (`\(…\)`),
-   coloured code, Back Extra on the back, and the "Checked in Anki" line. Send the same set again (nothing
-   added). Then close Anki, repeat, and import the `.txt` with File → Import to confirm the headers need no
-   settings. Then merge `feat/anki-cards` by PR.
-3. **OCR for scanned slides** (deferred until a scanned deck shows up). Preferred: render low-text pages to
-   images (e.g. `@napi-rs/canvas`) and return them as image content for Claude to read. Alternative:
-   `tesseract.js` locally (offline, plain text, weaker on math and diagrams).
+The live checks of 1.4.0 (cache `Source:` line, announcements, upcoming events) and 1.6.0 (flashcards in real
+Anki) are counted as done (Mani, 2026-12-03).
+
+1. **Merge `feat/page-images` (1.7.0) by PR**, then try `get_page_images` on a real scanned deck when one shows
+   up: check Claude reads it unprompted after `get_file_text` flags low-text pages, and that the images are
+   legible (raise `MAX_SIDE` / `JPEG_QUALITY` in `src/pageImages.ts` if not).
 
 ## Smaller follow-ups
 

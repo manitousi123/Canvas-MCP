@@ -40,8 +40,10 @@ single line that decides the verdict, the one token that is the bug, the first s
 ## Source material
 
 Make cards only from real material: what the user gave, practice done in this conversation, or course content
-read with the Quercus tools (get_course_modules → get_file_text for files, get_page_text for pages). If it is
-unclear what to cover, ask in one short question. Do not invent source material.
+read with the Quercus tools (get_course_modules → get_file_text for files, get_page_text for pages). When
+get_file_text flags low-text pages, view them with get_page_images before writing cards from them: scanned
+notes and slides often hold the key definitions. If it is unclear what to cover, ask in one short question. Do
+not invent source material.
 
 ## Note type: Cloze only
 
