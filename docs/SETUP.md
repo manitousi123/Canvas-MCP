@@ -156,7 +156,7 @@ Claude should list your courses. Then try:
 | Claude doesn't show the Quercus tools | Check the config file is valid JSON (commas, quotes, forward slashes in the path), then fully quit and reopen Claude Desktop. |
 | "spawn node ENOENT" or the server won't start | Claude can't find Node. Use Node's full path as `"command"`, e.g. `"C:/Program Files/nodejs/node.exe"` (Windows) or `/usr/local/bin/node` (macOS; run `which node` to find it). |
 | "QUERCUS_API_TOKEN is not set" | The `env` block is missing or misspelled in the config. |
-| 401 / "Invalid access token" | The token is wrong or has expired. Create a new one (Step 1) and update the config. |
+| Claude says the access token was rejected, or 401 / "Invalid access token" | The token has expired (tokens stop working on the expiry date you chose), was deleted, or was copied wrongly. Create a new one (Step 1), replace the old one in the config, then fully quit and reopen Claude Desktop. You can delete the expired token under Approved Integrations. |
 | "This course hides its Files tab" | Normal for many courses. Claude then finds files through the course modules and pages instead; nothing to fix. |
 | "Page images need the @napi-rs/canvas package" | Run `npm install` and then `npm run build` in the `Canvas-MCP` folder, and fully quit and reopen Claude Desktop. |
 | A file or quiz is missing | The instructor may have hidden or locked it. The server can only see what you can see as a student. |

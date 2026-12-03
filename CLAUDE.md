@@ -49,7 +49,7 @@ This is a **local, personal-use tool** using a personal access token.
 | `src/anki.ts` | `add_anki_cards` tool: validates cloze cards, adds them through AnkiConnect (127.0.0.1 only) with matching and a post-add check, else writes an import `.txt` |
 | `src/ankiNoteType.ts` | The "Cloze (quercus-mcp)" note type: templates, multi-language code highlighter, CSS, `NOTE_TYPE_VERSION` |
 | `test/make-fixtures.mjs` | Generates small PDF/PPTX/DOCX test files, plus an image-only `scan.pdf` and `scan.pptx` |
-| `test/e2e.mjs` | Mock Quercus + mock storage host + mock AnkiConnect, driven through a real MCP stdio client (100 checks) |
+| `test/e2e.mjs` | Mock Quercus + mock storage host + mock AnkiConnect, driven through a real MCP stdio client (104 checks) |
 
 - `docs/SETUP.md` is the step-by-step user guide (token, install, Claude Desktop/Code config, troubleshooting,
   Anki, settings reference), written to become a user-friendly tutorial. Keep it in step with the tools and env
@@ -229,6 +229,19 @@ Scanned pages (1.7.0 on `feat/page-images`; mock-tested):
   - All MAT244 assignments are in one assignment group, so the grade weights are only in the course outline
     PDF, not in Canvas.
   - `list_assignments` output is very large (descriptions, `secure_params` JWTs, many unused flags).
+
+## Live test findings (2026-12-03, expired token)
+
+- Mani's token reached its expiry date (2026-12-02). Quercus then answers every request with 401
+  `{"errors":[{"message":"Invalid access token."}]}`. The server passed that on raw, so Claude Desktop
+  improvised: it opened the built-in browser (stuck at the U of T sign-in) and searched Google Drive.
+- Also found: `list_files` treated **every** 401 as a hidden Files tab, so an expired token would have been
+  reported as one. Canvas uses 401 both for a bad token and for "user not authorized to perform that action".
+- **Fixed in 1.7.1** (`fix/expired-token`): `apiError()` in `src/canvas.ts` marks a 401 whose Canvas message
+  mentions the access token (`isTokenRejection()`), on the Quercus origin only, as `tokenRejected` with
+  `tokenRejectedMessage()`: the token was rejected, only the user can fix it (steps given, token never in the
+  chat), tell them now, and don't look in a browser or other sources. `list_files` passes that through instead
+  of the hidden-tab message. 4 e2e checks cover it, including a 401 "not authorized" that is still a hidden tab.
 
 ## Next steps (in order)
 
