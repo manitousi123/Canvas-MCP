@@ -48,8 +48,8 @@ This is a **local, personal-use tool** using a personal access token.
 | `src/flashcards.ts` | `FLASHCARD_GUIDE` (card-writing rules), `get_flashcard_guide` tool, `make_flashcards` prompt |
 | `src/anki.ts` | `add_anki_cards` tool: validates cloze cards, adds them through AnkiConnect (127.0.0.1 only) with matching and a post-add check, else writes an import `.txt` |
 | `src/ankiNoteType.ts` | The "Cloze (quercus-mcp)" note type: templates, multi-language code highlighter, CSS, `NOTE_TYPE_VERSION` |
-| `test/make-fixtures.mjs` | Generates small PDF/PPTX/DOCX test files, plus an image-only `scan.pdf` and `scan.pptx` |
-| `test/e2e.mjs` | Mock Quercus + mock storage host + mock AnkiConnect, driven through a real MCP stdio client (100 checks) |
+| `test/make-fixtures.mjs` | Generates small PDF/PPTX/DOCX test files, plus an image-only `scan.pdf` and `scan.pptx`, `diagram.png` and an undecodable `broken.png` |
+| `test/e2e.mjs` | Mock Quercus + mock storage host + mock AnkiConnect, driven through a real MCP stdio client (107 checks) |
 
 - `docs/SETUP.md` is the step-by-step user guide (token, install, Claude Desktop/Code config, troubleshooting,
   Anki, settings reference), written to become a user-friendly tutorial. Keep it in step with the tools and env
@@ -188,13 +188,18 @@ Scanned pages (1.7.0 on `feat/page-images`; mock-tested):
   pages as MCP image content. No API keys, nothing sent to a third party, and maths/diagrams survive (Google
   Vision/Mathpix would need a key per user; `tesseract.js` garbles maths). A temporary test tool confirmed on
   2026-12-03 that **Claude Desktop passes tool images to Claude**: it read the phrase, equation and shape in it.
-- **`get_page_images(file_id, pages)`** (`src/pageImages.ts`): `pages` is required; at most `MAX_PAGE_IMAGES`
+- **`get_page_images(file_id, pages?)`** (`src/pageImages.ts`): `pages` is required for PDF/PPTX; at most `MAX_PAGE_IMAGES`
   (5) per call, then `More: call again with pages=…`. JPEG quality 85, longest side ≤ 1568 px (Claude's own
   working size). PDF: unpdf `renderPageAsImage`. PPTX: the largest picture in the slide's image relationships
   (slide text is not drawn; EMF/WMF and text-only slides give a "No image:" note). DOCX/HTML/text refused (no
   pages). Not cached. `@napi-rs/canvas` 1.1.1 (newest ≥ 2 weeks old; 1.2.0 was too new) is loaded lazily, so the
   rest of the server still runs if its native binary is missing.
-- `checkFile()` in `src/fileText.ts` now holds the lock/URL/size/type checks shared by both tools.
+- **Image files** (PNG/JPEG/GIF/WebP/BMP, `isImageFile()`): `get_page_images` returns the picture itself as
+  one JPEG, no `pages` needed. This covers diagrams on course Pages, which `get_page_text` lists as `[image]`
+  files (its linked-files header then names `get_page_images`). `get_file_text` on an image points there.
+  SVG is left out on purpose: it can reference outside URLs.
+- `checkFile()` in `src/fileText.ts` now holds the lock/URL/size/type checks shared by both tools; only
+  `get_page_images` passes `allowImages`.
 - The low-text line in `get_file_text` now names the call: `call get_page_images with file_id "…" and pages "…"`
   (first 5 low-text pages). Output wording only, so `EXTRACTOR_VERSION` is unchanged. Server `instructions` and
   `FLASHCARD_GUIDE` mention it.

@@ -106,6 +106,8 @@ const files = {
   5: { filename: "locked.pdf", ct: "application/pdf", locked: true },
   6: { filename: "scan.pdf", ct: "application/pdf" },
   7: { filename: "scan.pptx", ct: "application/vnd.openxmlformats-officedocument.presentationml.presentation" },
+  8: { filename: "diagram.png", ct: "image/png" },
+  9: { filename: "broken.png", ct: "image/png" },
 };
 let firstMetaCall = true;
 quercus = await listen((req, res) => {
@@ -486,6 +488,27 @@ const badImg = await callRaw("get_page_images", { file_id: "6", pages: "x" });
 check("Images: invalid pages is an error", badImg.isError && /Invalid pages value/.test(texts(badImg)), texts(badImg));
 const outImg = await callRaw("get_page_images", { file_id: "7", pages: "9" });
 check("Images: out-of-range page is an error", outImg.isError && /No slides in range "9"; the file has 3 slides/.test(texts(outImg)), texts(outImg));
+const noPages = await callRaw("get_page_images", { file_id: "6" });
+check("Images: PDF without pages asks which pages", noPages.isError && /say which pages to show/.test(texts(noPages)), texts(noPages));
+
+const diagram = await callRaw("get_page_images", { file_id: "8" });
+const diagramImgs = imagesOf(diagram);
+check("Image file: returned as one JPEG without pages", !diagram.isError && diagramImgs.length === 1 && diagramImgs[0].mimeType === "image/jpeg",
+  texts(diagram));
+check("Image file: header gives format and original size", texts(diagram).includes("Type: image (PNG), 2000x1000 px"), texts(diagram));
+if (diagramImgs.length) {
+  const p = await decode(diagramImgs[0]);
+  check("Image file: scaled to 1568 px, colours kept", p.width === 1568 && p.height === 784 && near(p.px(p.width / 2, p.height / 2), [0, 160, 0]),
+    `${p.width}x${p.height} ${p.px(p.width / 2, p.height / 2)}`);
+}
+const diagramText = await call("get_file_text", { file_id: "8" });
+check("Image file: get_file_text points to get_page_images", diagramText.isError && /is an image.*get_page_images \(file_id "8"\)/.test(diagramText.text),
+  diagramText.text);
+const broken = await callRaw("get_page_images", { file_id: "9" });
+check("Image file: undecodable image is a clear error", broken.isError && /Could not decode the image "broken\.png"/.test(texts(broken)), texts(broken));
+check("Page: linked-files header points [image] files to get_page_images",
+  page.text.includes("Linked files (read with get_file_text, using the file_id; look at [image] files with get_page_images):"), page.text);
+
 check("Images: token still never sent to storage host", log.storageAuth.every((a) => a === null), JSON.stringify(log.storageAuth));
 
 // ---------- Compact output ----------

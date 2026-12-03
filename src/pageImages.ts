@@ -131,6 +131,31 @@ async function pptxImages(bytes: Uint8Array, pages: string): Promise<{ total: nu
   return { total, requested, images };
 }
 
+/** An image file (a diagram or photo uploaded to the course), returned as one JPEG. */
+async function imageFileResult(file: CanvasFile, bytes: Uint8Array) {
+  const name = file.display_name || file.filename;
+  const canvas = await loadCanvas();
+  let img: Image;
+  try {
+    // Always pass bytes: loadImage treats a string as a URL or file path.
+    img = await canvas.loadImage(Buffer.from(bytes));
+  } catch (err) {
+    throw new Error(`Could not decode the image "${name}": ${(err as Error).message}`);
+  }
+  const format = (file.filename || name).toLowerCase().match(/\.([a-z0-9]+)$/)?.[1]?.toUpperCase() ?? "image";
+  const header = [
+    `File: ${name} (id ${file.id})`,
+    `Type: image (${format === "JPG" ? "JPEG" : format}), ${img.width}x${img.height} px`,
+    `Showing it as JPEG, at most ${MAX_SIDE} px on the longest side`,
+  ];
+  return {
+    content: [
+      { type: "text" as const, text: header.join("\n") },
+      { type: "image" as const, data: (await toJpeg(canvas, img)).toString("base64"), mimeType: "image/jpeg" },
+    ],
+  };
+}
+
 export function registerPageImagesTool(server: McpServer): void {
   server.registerTool(
     "get_page_images",
@@ -140,17 +165,24 @@ export function registerPageImagesTool(server: McpServer): void {
         "Show pages of a Quercus PDF, or the picture on PPTX slides, as images, so you can read scanned pages, " +
         "handwriting, equations and diagrams that get_file_text cannot extract. Use it for the low-text pages " +
         `get_file_text lists. Returns at most ${MAX_PAGE_IMAGES} images per call, and each costs about 1,500 ` +
-        "tokens, so request only the pages you need. DOCX, HTML and text files have no pages to show.",
+        "tokens, so request only the pages you need. Also shows image files (PNG, JPEG, GIF, WebP, BMP), such " +
+        "as the [image] files get_page_text lists; `pages` is not needed for those. DOCX, HTML and text files " +
+        "have no pages to show.",
       inputSchema: {
         file_id: z.string(),
         pages: z
           .string()
-          .describe(`Pages or slides, e.g. "4" or "2,5-7". At most ${MAX_PAGE_IMAGES} are returned per call.`),
+          .optional()
+          .describe(
+            `Pages or slides, e.g. "4" or "2,5-7". Required for PDF and PPTX; at most ${MAX_PAGE_IMAGES} are ` +
+              "returned per call. Leave out for an image file."
+          ),
       },
     },
     async ({ file_id, pages }) => {
       const file = await canvasGetOne<CanvasFile>(`/files/${encodeURIComponent(file_id)}`);
-      const { name, kind, url, maxBytes } = checkFile(file);
+      const { name, kind, url, maxBytes } = checkFile(file, { allowImages: true });
+      if (kind === "image") return imageFileResult(file, await downloadFile(url, maxBytes));
       if (kind !== "pdf" && kind !== "pptx") {
         throw new Error(
           `"${name}" is a ${kind.toUpperCase()} file, which has no fixed pages to show as images. ` +
@@ -158,6 +190,12 @@ export function registerPageImagesTool(server: McpServer): void {
         );
       }
 
+      if (!pages) {
+        throw new Error(
+          `"${name}" is a ${kind.toUpperCase()} file: say which pages to show, e.g. pages "1" or "2-4" ` +
+            `(at most ${MAX_PAGE_IMAGES} per call). get_file_text lists its low-text pages.`
+        );
+      }
       const bytes = await downloadFile(url, maxBytes);
       let result: Awaited<ReturnType<typeof pdfImages>>;
       try {

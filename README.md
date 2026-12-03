@@ -98,7 +98,7 @@ Set `QUERCUS_BASE_URL` to your school's Canvas API, for example `https://yoursch
 | `get_file_download_url` | Metadata and an authenticated download link for a file |
 | `get_course_modules` | A course's modules and their items, each with the ID needed to read it |
 | `get_file_text` | Text of a course file (PDF, PPTX, DOCX, HTML, plain text), split into numbered pages or slides *(added in this fork)* |
-| `get_page_images` | PDF pages, or the pictures on PPTX slides, as images, so Claude can read scanned pages, handwriting and diagrams *(added in this fork)* |
+| `get_page_images` | PDF pages, the pictures on PPTX slides, or image files (such as diagrams on a course Page), as images, so Claude can read scanned pages, handwriting and diagrams *(added in this fork)* |
 | `get_page_text` | Text of a course Page (tutorial sheets, lecture-notes pages), with maths as LaTeX and a list of the files it links to *(added in this fork)* |
 | `get_flashcard_guide` | The rules Claude follows to write fast, well-made flashcards *(added in this fork)* |
 | `add_anki_cards` | Puts cloze flashcards that Claude wrote into Anki, or into a file Anki imports *(added in this fork)* |
@@ -118,6 +118,7 @@ The server also offers a **`make_flashcards` prompt** (optional course and topic
 - **`get_page_images` tool (reading scanned pages).** Claude can read images itself, so instead of a separate OCR service the server shows it the page. No API key or outside service is needed, and maths and diagrams come through far better than with OCR.
   - **PDF:** each requested page is drawn as an image.
   - **PPTX:** the picture placed on each slide is returned (the largest one, if there are several). The slide's own text is already in `get_file_text`. Pictures in old Office vector formats (EMF/WMF) can't be shown; the tool says so.
+  - **Image files** (PNG, JPEG, GIF, WebP, BMP), such as the diagrams `get_page_text` lists as `[image]` files: the picture itself, with no `pages` needed. `get_file_text` points images here. SVG is not supported.
   - At most 5 images per call, each a JPEG at most 1568 pixels on its longest side (about 1,500 tokens of context). The output says which pages to ask for next. DOCX, HTML and text files have no pages to show.
   - Uses `@napi-rs/canvas`, which `npm install` downloads ready-built for Windows, macOS and Linux. Page images are not cached.
 - **`get_page_text` tool.** Many courses put tutorial sheets and lecture notes on Quercus Pages rather than in Files. This tool reads a Page by its `page_url` (from `get_course_modules`, or `front_page` for the course home page) and returns:
@@ -143,7 +144,7 @@ The server also offers a **`make_flashcards` prompt** (optional course and topic
   - Math is stored as `\( … \)`, which Anki renders everywhere (the editor's `<anki-mathjax>` tag is converted, because Anki's reviewer doesn't show it).
   - Every note is tagged `quercus-mcp`, plus any tags Claude adds (for example the course code), so a set is easy to find or delete later.
   - Cards with a broken cloze (no deletion, unmatched braces, `}}}`, `::` inside an answer) or the same text twice are rejected before anything is added, with the card numbers to fix.
-- **Tests.** `npm test` runs the tools against a mock Quercus server and generated PDF, PPTX and DOCX files (including an image-only PDF and PPTX for `get_page_images`), plus a sample course Page, and runs the flashcard tools against a mock AnkiConnect.
+- **Tests.** `npm test` runs the tools against a mock Quercus server and generated PDF, PPTX and DOCX files (including an image-only PDF and PPTX and a PNG for `get_page_images`), plus a sample course Page, and runs the flashcard tools against a mock AnkiConnect.
 
 ## Security notes
 

@@ -32,22 +32,42 @@ export interface LoadedText {
 
 export interface CheckedFile {
   name: string;
-  kind: FileKind;
+  /** "image" only when checkFile was called with allowImages. */
+  kind: FileKind | "image";
   url: string;
   maxBytes: number;
 }
 
+/** Image formats get_page_images can show. SVG is left out: it can reference outside URLs. */
+const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp"]);
+const IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"]);
+
+/** True for picture files (diagrams, photos) that get_page_images can show. */
+export function isImageFile(filename: string, contentType?: string): boolean {
+  const ext = filename.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];
+  if (ext) return IMAGE_EXTENSIONS.has(ext);
+  return IMAGE_MIME_TYPES.has(contentType?.split(";")[0].trim().toLowerCase() ?? "");
+}
+
 /**
  * Checks a file's live metadata before anything is downloaded or read from the cache: supported type, not
- * locked, has a download URL, under the size limit. Shared by get_file_text and get_page_images.
+ * locked, has a download URL, under the size limit. Shared by get_file_text and get_page_images; only
+ * get_page_images passes allowImages.
  */
-export function checkFile(file: CanvasFile): CheckedFile {
+export function checkFile(file: CanvasFile, { allowImages = false } = {}): CheckedFile {
   const name = file.display_name || file.filename;
-  const kind = detectKind(file.filename || name, file["content-type"]);
+  let kind: FileKind | "image" | null = detectKind(file.filename || name, file["content-type"]);
+  if (!kind && isImageFile(file.filename || name, file["content-type"])) {
+    if (!allowImages) {
+      throw new Error(`"${name}" is an image, not a document. Look at it with get_page_images (file_id "${file.id}").`);
+    }
+    kind = "image";
+  }
   if (!kind) {
     throw new Error(
       `Unsupported file type for "${name}" (${file["content-type"] ?? "unknown type"}). ` +
-        "Supported: PDF, PPTX, DOCX, HTML and plain-text files. Older .ppt/.doc files must be re-saved as .pptx/.docx."
+        "Supported: PDF, PPTX, DOCX, HTML and plain-text files, plus PNG/JPEG/GIF/WebP/BMP images through " +
+        "get_page_images. Older .ppt/.doc files must be re-saved as .pptx/.docx."
     );
   }
   if (file.locked_for_user) {
@@ -70,6 +90,7 @@ export function checkFile(file: CanvasFile): CheckedFile {
  */
 export async function loadFileText(file: CanvasFile): Promise<LoadedText> {
   const { name, kind, url, maxBytes } = checkFile(file);
+  if (kind === "image") throw new Error(`"${name}" is an image; look at it with get_page_images.`); // unreachable without allowImages
   const key = { id: file.id, modified_at: file.modified_at ?? file.updated_at, size: file.size };
   const cached = await readCachedText(key);
   if (cached) return cached;
